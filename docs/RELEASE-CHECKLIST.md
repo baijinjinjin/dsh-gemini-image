@@ -101,7 +101,7 @@ description:
 `package.json` 的 `peerDependencies["@deepseek-ai/dsh"]` 与 `engines.dsh` 都是 `>=0.2.0-rc.1 <0.3.0-0`。用本机真实 semver 实测：
 
 ```text
-$ cd /c/Users/Administrator/.dsh/profiles/desktop && node -e "const s=require('./node_modules/semver');const r='>=0.2.0-rc.1 <0.3.0-0';for(const v of ['0.2.0-rc.1','0.2.0','0.2.2-rc.5','0.2.3','0.3.0'])console.log(v,s.satisfies(v,r))"
+$ cd ~/.dsh/profiles/desktop && node -e "const s=require('./node_modules/semver');const r='>=0.2.0-rc.1 <0.3.0-0';for(const v of ['0.2.0-rc.1','0.2.0','0.2.2-rc.5','0.2.3','0.3.0'])console.log(v,s.satisfies(v,r))"
 0.2.0-rc.1 true
 0.2.0 true
 0.2.2-rc.5 false      ← 当前宿主
@@ -139,7 +139,7 @@ winget install --id GitHub.cli
 gh auth login
 
 # 1) 在插件目录建仓库并推上去（先清掉开发残留，见 D3）
-cd /c/Users/Administrator/.dsh/plugins/dsh-gemini-image
+cd ~/.dsh/plugins/dsh-gemini-image
 rm -f client.js.bak-v1 locale/en.json.bak-v1 locale/zh.json.bak-v1
 printf 'node_modules/\n*.bak-v1\n*.tgz\n' > .gitignore
 git init -b main
@@ -161,7 +161,7 @@ dsh plugin --profile verify add dsh-gemini-image@0.2.0     # 干净 profile 里�
 # 5) fork 收录仓库、加条目、本地预检、提 PR
 gh repo fork awesome-dsh-plugin/awesome-dsh-plugin --clone
 cd awesome-dsh-plugin && git switch -c add-dsh-gemini-image
-cp /c/Users/Administrator/.dsh/plugins/dsh-gemini-image/docs/awesome-dsh-plugin/data/plugins/OWNER__dsh-gemini-image.yml data/plugins/
+cp ~/.dsh/plugins/dsh-gemini-image/docs/awesome-dsh-plugin/data/plugins/OWNER__dsh-gemini-image.yml data/plugins/
 npm ci && node scripts/generate-readme.mjs                # 本地跑的就是 CI 那套条目校验，非零退出按提示改
 git status --short                                        # 只应有 1 个新增文件
 git add data/plugins/OWNER__dsh-gemini-image.yml
