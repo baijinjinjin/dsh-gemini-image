@@ -89,7 +89,7 @@ description:
 | 14 | yml 内不得写注释（注释会成为数据） | `contributing.md:33` | ✅ | 条目文件只有 5 个数据行，无 `#` | 无需动作 |
 | 15 | 描述含 `: ` 必须加引号 | `contributing.md:65-75`；`entries.mjs:88-99` | ✅ | `description.en` / `description.zh` 均用单引号包裹 | 无需动作 |
 | 16 | `icon` / `tarball` 出现时须 GitHub 托管且类型正确 | `contributing.md:30-31,45`；`entries.mjs:119-148` | 🔎 | 两者都不出现 | 若将来加截图卡片再补 |
-| 17 | 官方 `@deepseek-ai/*` 用 `peerDependencies`，且范围显式带预发布分支 | `contributing.md:172-182` | ❌ | 已是 `peerDependencies`，但范围 `>=0.2.0-rc.1 <0.3.0-0` 按 node-semver 默认语义**不匹配**当前宿主 `0.2.2-rc.5`（见 §4 D1） | 需改 `package.json`（不在本任务改动范围，见 §4） |
+| 17 | 官方 `@deepseek-ai/*` 用 `peerDependencies`，且范围显式带预发布分支 | `contributing.md:172-182` | ✅ | 已改为 `>=0.2.0-rc.1 <0.3.0-0 \|\| >=0.2.2-0 <0.3.0-0`（提交 3baa11c）：`0.2.2-rc.5` 满足，`0.3.0-0`/`0.3.0` 不满足（见 §4 D1） | 无 |
 | 18 | npm 可安装、评审可对着 registry 核对 | `contributing.md:184-190` | ❌ | 包名未占用：`npm view dsh-gemini-image version` → `E404 … is not in this registry`；尚未 `npm publish` | 发布并按 §5 步骤 4 核对 `dist-tags.latest` 与 `dist.tarball` |
 | 19 | 不是纯聚合包、依赖指向原作者 | `contributing.md:143-145` | ✅ | 单一包、自带 `apply` 行为（包装 `globalThis.fetch`）；无运行时依赖，`@deepseek-ai/dsh` 走 peer | 无需动作 |
 
@@ -97,7 +97,7 @@ description:
 
 ## 4. 本轮发现（需要其它环节处理，不在本任务的改动范围）
 
-**D1（中，阻塞「装得上」这条验收）—— peer 范围的预发布语义不匹配当前宿主**
+**D1（已修复 · 提交 3baa11c）—— peer 范围的预发布语义不匹配当前宿主**
 `package.json` 的 `peerDependencies["@deepseek-ai/dsh"]` 与 `engines.dsh` 都是 `>=0.2.0-rc.1 <0.3.0-0`。用本机真实 semver 实测：
 
 ```text
@@ -179,4 +179,4 @@ CI 四步（`contributing.md:204-213`）：① 条目数 ≤ 3；② 抓 `packag
 
 ## 6. 一句话结论
 
-条目内容已就绪、字段全部合法（`url` / `name` / `category` / `description.en|zh`，无多余键），分类选 `vision` 有先例、描述逐句可被代码证实；**真正卡住收录的不是文案，而是仓库还没建、npm 还没发、以及 `peerDependencies` 的预发布范围需要先修（D1）**。
+条目内容已就绪、字段全部合法（`url` / `name` / `category` / `description.en|zh`，无多余键），分类选 `vision` 有先例、描述逐句可被代码证实；**真正卡住收录的不是文案，而是仓库还没建、npm 还没发、以及 `peerDependencies` 预发布范围（D1，已修）**。

@@ -22,7 +22,7 @@ Boundaries: matched requests must have a parseable URL; non-`2xx` responses are 
 
 ## Install
 
-Requirements: DSH `>=0.2.0-rc.1 <0.3.0-0`, Node `^22.19.0 || >=24.0.0`.
+Requirements: DSH `>=0.2.0-rc.1 <0.3.0-0 || >=0.2.2-0 <0.3.0-0`, Node `^22.19.0 || >=24.0.0`.
 
 ```bash
 # from npm
