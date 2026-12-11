@@ -1,0 +1,6 @@
+url: https://github.com/OWNER/dsh-gemini-image
+name: OWNER/dsh-gemini-image
+category: vision
+description:
+  en: 'Saves inline images from Gemini, Vertex AI, OpenAI and Anthropic responses as workspace files so they render inline in chat.'
+  zh: '把 Gemini、Vertex AI、OpenAI、Anthropic 响应里的 inline 图片落成工作区文件，让聊天里直接显示。'
