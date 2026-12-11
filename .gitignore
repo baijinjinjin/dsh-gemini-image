@@ -1,0 +1,8 @@
+node_modules/
+*.bak-v1
+*.bak-*
+*.tgz
+debug.log
+_asar_*.mjs
+_asar_header.json
+.secure-skills/

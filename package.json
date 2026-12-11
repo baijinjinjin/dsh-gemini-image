@@ -1,0 +1,56 @@
+{
+  "name": "dsh-gemini-image",
+  "version": "0.2.0",
+  "description": "把 Gemini、Vertex AI、OpenAI、Anthropic 响应里的 inline 图片落成工作区文件，让聊天里直接显示。",
+  "description.en": "Saves inline images from Gemini, Vertex AI, OpenAI and Anthropic responses as workspace files so they render inline in chat.",
+  "license": "MIT",
+  "type": "module",
+  "exports": {
+    ".": "./index.js",
+    "./protocols": "./lib/protocols.js",
+    "./client": "./client.js",
+    "./cordis.patch.yml": "./cordis.patch.yml",
+    "./locale/*.json": "./locale/*.json",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "lib/*.js",
+    "locale/*.json",
+    "cordis.patch.yml",
+    "LICENSE",
+    "NOTICE"
+  ],
+  "keywords": [
+    "dsh-plugin",
+    "deepseek-harness",
+    "dsh",
+    "gemini",
+    "image",
+    "inline-image",
+    "vertex-ai"
+  ],
+  "author": "dsh-gemini-image authors",
+  "engines": {
+    "node": "^22.19.0 || >=24.0.0",
+    "dsh": ">=0.2.0-rc.1 <0.3.0-0"
+  },
+  "peerDependencies": {
+    "@deepseek-ai/dsh": ">=0.2.0-rc.1 <0.3.0-0"
+  },
+  "dsh": {
+    "id": "dsh-gemini-image",
+    "name": "图片直显",
+    "version": "0.2.0",
+    "permissions": "无额外权限；只写会话工作区内的图片文件",
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": []
+    }
+  }
+}
