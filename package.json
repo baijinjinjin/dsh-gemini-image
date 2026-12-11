@@ -4,6 +4,14 @@
   "description": "把 Gemini、Vertex AI、OpenAI、Anthropic 响应里的 inline 图片落成工作区文件，让聊天里直接显示。",
   "description.en": "Saves inline images from Gemini, Vertex AI, OpenAI and Anthropic responses as workspace files so they render inline in chat.",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/baijinjinjin/dsh-gemini-image.git"
+  },
+  "homepage": "https://github.com/baijinjinjin/dsh-gemini-image",
+  "bugs": {
+    "url": "https://github.com/baijinjinjin/dsh-gemini-image/issues"
+  },
   "type": "module",
   "exports": {
     ".": "./index.js",

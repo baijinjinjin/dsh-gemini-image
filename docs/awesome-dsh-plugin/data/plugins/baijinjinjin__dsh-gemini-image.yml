@@ -1,5 +1,5 @@
-url: https://github.com/OWNER/dsh-gemini-image
-name: OWNER/dsh-gemini-image
+url: https://github.com/baijinjinjin/dsh-gemini-image
+name: baijinjinjin/dsh-gemini-image
 category: vision
 description:
   en: 'Saves inline images from Gemini, Vertex AI, OpenAI and Anthropic responses as workspace files so they render inline in chat.'
