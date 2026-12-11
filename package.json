@@ -34,10 +34,10 @@
   "author": "dsh-gemini-image authors",
   "engines": {
     "node": "^22.19.0 || >=24.0.0",
-    "dsh": ">=0.2.0-rc.1 <0.3.0-0"
+    "dsh": ">=0.2.0-rc.1 <0.3.0-0 || >=0.2.2-0 <0.3.0-0"
   },
   "peerDependencies": {
-    "@deepseek-ai/dsh": ">=0.2.0-rc.1 <0.3.0-0"
+    "@deepseek-ai/dsh": ">=0.2.0-rc.1 <0.3.0-0 || >=0.2.2-0 <0.3.0-0"
   },
   "dsh": {
     "id": "dsh-gemini-image",
