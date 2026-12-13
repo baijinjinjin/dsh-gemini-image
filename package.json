@@ -1,6 +1,6 @@
 {
   "name": "dsh-gemini-image",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "把 Gemini、Vertex AI、OpenAI、Anthropic 响应里的 inline 图片落成工作区文件，让聊天里直接显示。",
   "description.en": "Saves inline images from Gemini, Vertex AI, OpenAI and Anthropic responses as workspace files so they render inline in chat.",
   "license": "MIT",
@@ -50,7 +50,7 @@
   "dsh": {
     "id": "dsh-gemini-image",
     "name": "图片直显",
-    "version": "0.2.0",
+    "version": "0.2.1",
     "permissions": "无额外权限；只写会话工作区内的图片文件",
     "bundle": {
       "patch": "./cordis.patch.yml"

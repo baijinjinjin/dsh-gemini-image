@@ -317,14 +317,18 @@ export function apply(ctx, config) {
    */
   function onRequestHeaders(request, headers, next) {
     const sessionId = request?.sessionId
-    const api = String(request?.providerConfig?.api ?? request?.api ?? '')
+    const baseURL = String(request?.baseURL ?? '')
     const provider = String(request?.provider ?? '')
-    // 拿不到判断依据时照加（保证落盘）；只有明确知道不是 Gemini 才跳过，
+    // 0.2.2-rc.5 的 PiAiRequestHeaderContext 只有 provider/model/baseURL/sessionId/purpose
+    // （dsh-llm-pi-ai/src/types.ts:6-10），没有 api/providerConfig。改以 baseURL 主机判定
+    // （与 fetch 层 resolveTarget 同源，覆盖 Gemini 与 Vertex），provider 名只作兜底。
+    // 两个依据都拿不到时照加（保证落盘）；只有明确不是 Gemini 才跳过，
     // 避免把 DSH 的会话头塞给 DeepSeek/OpenAI 等无关 provider。
     const isGemini =
-      api === '' && provider === ''
+      baseURL === '' && provider === ''
         ? true
-        : api.includes('google-generative-ai') || provider.toLowerCase() === 'geminiapi'
+        : /generativelanguage\.googleapis\.com|-aiplatform\.googleapis\.com/i.test(baseURL) ||
+          provider.toLowerCase() === 'geminiapi'
     if (isGemini && typeof sessionId === 'string' && sessionId !== '') {
       try {
         headers.set(SESSION_HEADER, sessionId)

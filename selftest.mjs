@@ -71,6 +71,10 @@ const originalFetch = async (input, init) => {
   if (body.includes('"mode":"custom"')) {
     return json({ data: { out: [{ b64, mime: 'image/png' }] } })
   }
+  // R3 回归：自定义规则 dataUrl 编码的响应形状（data URL 里是同一张 PNG）。
+  if (url.includes('dataurl-')) {
+    return json({ data: { out: [{ url: `data:image/png;base64,${b64}` }] } })
+  }
   if (url.includes(':streamGenerateContent')) {
     const sse = [JSON.stringify(chunkText), JSON.stringify(chunkImage)]
       .map((line) => `data: ${line}`)
@@ -106,6 +110,26 @@ const customRule = {
   custom: { images: [{ dataPath: 'data.out[*].b64', mimePath: 'data.out[*].mime' }] },
 }
 
+/** R3 回归：设置页保存的驼峰 `dataUrl` 必须生效（t2 修复），且编码判断大小写不敏感。 */
+const dataUrlRule = {
+  id: 'dataurl-gw',
+  when: { path: '/dataurl-test:generateContent$/i' },
+  protocol: 'custom',
+  custom: { images: [{ dataPath: 'data.out[*].url', encoding: 'dataUrl' }] },
+}
+const dataUrlUpperRule = {
+  id: 'dataurl-upper-gw',
+  when: { path: '/dataurl-upper-test:generateContent$/i' },
+  protocol: 'custom',
+  custom: { images: [{ dataPath: 'data.out[*].url', encoding: 'DATAURL' }] },
+}
+const dataUrlAsBase64Rule = {
+  id: 'dataurl-b64-gw',
+  when: { path: '/dataurl-b64-test:generateContent$/i' },
+  protocol: 'custom',
+  custom: { images: [{ dataPath: 'data.out[*].url', encoding: 'base64' }] },
+}
+
 const ctx = {
   inject(_deps, callback) {
     callback({ sessions: { get: (id) => ({ header: { cwd: work, id } }) } })
@@ -122,7 +146,7 @@ const ctx = {
 }
 
 const mod = await import('./index.js')
-mod.apply(ctx, { providers: [customRule] })
+mod.apply(ctx, { providers: [customRule, dataUrlRule, dataUrlUpperRule, dataUrlAsBase64Rule] })
 
 /** 模拟一次 llm/stream waterfall，返回下游收到的 chunk。 */
 async function runStream(sessionId, text) {
@@ -251,6 +275,63 @@ await fetch('https://generativelanguage.googleapis.com/v1beta/models/custom-test
 })
 await settle()
 ok('自定义 provider 落盘一张', (await names()).length === before17 + 1)
+
+// 18) R3 回归：自定义规则 dataUrl 编码（设置页写驼峰 dataUrl，t2 修复）
+const beforeCamel = await names()
+await fetch('https://generativelanguage.googleapis.com/v1beta/models/dataurl-test:generateContent', {
+  method: 'POST',
+  headers: headers('sess1'),
+  body: '{"mode":"dataurl"}',
+})
+await settle()
+const addedCamel = (await names()).filter((name) => !beforeCamel.includes(name))
+ok('encoding=dataUrl 能落盘', addedCamel.length === 1, addedCamel.join(','))
+ok('encoding=dataUrl 落盘字节一致', addedCamel.length === 1 && (await readFile(join(work, addedCamel[0]))).equals(PNG))
+
+// 19) R3 回归：编码大小写不敏感（DATAURL）
+const beforeUpper = await names()
+await fetch('https://generativelanguage.googleapis.com/v1beta/models/dataurl-upper-test:generateContent', {
+  method: 'POST',
+  headers: headers('sess1'),
+  body: '{"mode":"dataurl"}',
+})
+await settle()
+const addedUpper = (await names()).filter((name) => !beforeUpper.includes(name))
+ok('encoding=DATAURL 能落盘', addedUpper.length === 1, addedUpper.join(','))
+ok('encoding=DATAURL 落盘字节一致', addedUpper.length === 1 && (await readFile(join(work, addedUpper[0]))).equals(PNG))
+
+// 20) 回归：base64 分支仍不接受 data URL（原语义不变）
+const beforeB64 = await names()
+await fetch('https://generativelanguage.googleapis.com/v1beta/models/dataurl-b64-test:generateContent', {
+  method: 'POST',
+  headers: headers('sess1'),
+  body: '{"mode":"dataurl"}',
+})
+await settle()
+ok('encoding=base64 不接受 data URL', (await names()).length === beforeB64.length)
+
+// 21) R3 回归：无 api/providerConfig 时按 baseURL 判定 Gemini（t2 修复）
+const headerOf = (request) => {
+  const target = new Headers()
+  for (const listener of listeners['llm-pi-ai/request-headers'] ?? []) listener(request, target, () => target)
+  return target.get('x-deepseek-harness-session-id')
+}
+ok(
+  'Gemini baseURL 注入会话头',
+  headerOf({ baseURL: 'https://generativelanguage.googleapis.com', provider: 'my-google-route', sessionId: 'hdr-gemini' }) ===
+    'hdr-gemini',
+)
+ok(
+  'Vertex baseURL 注入会话头',
+  headerOf({ baseURL: 'https://us-central1-aiplatform.googleapis.com', provider: 'vertex-route', sessionId: 'hdr-vertex' }) ===
+    'hdr-vertex',
+)
+ok('geminiapi 路由名兜底', headerOf({ provider: 'geminiapi', sessionId: 'hdr-legacy' }) === 'hdr-legacy')
+ok(
+  '非 Gemini baseURL 不注入',
+  headerOf({ baseURL: 'https://api.deepseek.com', provider: 'deepseek', sessionId: 'hdr-other' }) === null,
+)
+ok('无 sessionId 不写头', headerOf({ baseURL: 'https://generativelanguage.googleapis.com' }) === null)
 
 // 13) 卸载后还原
 cleanups.forEach((fn) => fn())
