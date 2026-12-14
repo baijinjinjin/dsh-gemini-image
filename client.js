@@ -55,7 +55,11 @@ window.__ModuleLoader__.load({
           if (props[name] === undefined) props[name] = defaults[name]
         }
       }
-      return { $$typeof: REACT_ELEMENT, type, key, ref, props, _owner: null }
+      // React 只接受 null / 函数 / createRef 对象作为 ref。调用方显式写了 ref: undefined
+      // （TextInput 未传 inputRef 时就是这样）必须归一成 null，否则渲染时抛
+      // "Expected ref to be a function, a string, an object returned by React.createRef(), or null"，
+      // 整个设置卡片会被卸载成空白。
+      return { $$typeof: REACT_ELEMENT, type, key, ref: ref === undefined ? null : ref, props, _owner: null }
     }
 
     let reactRuntime = null
