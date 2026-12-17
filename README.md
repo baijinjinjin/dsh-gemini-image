@@ -2,7 +2,7 @@
 
 **English** | [中文](README.zh.md)
 
-Render images returned by model APIs directly in the DeepSeek Harness chat — they are saved as workspace files and shown inline in the assistant turn.
+Render images returned by model APIs directly in the DeepSeek Harness chat — they are saved as workspace files and shown inline in the assistant turn. Since 0.3.0 the plugin also ships a right-sidebar image-composer session: pick a model from the DSH model directory, attach images, and iterate in a small self-contained chat.
 
 ## Why this exists
 
@@ -24,7 +24,7 @@ Boundaries: matched requests must have a parseable URL; non-`2xx` responses are 
 
 ## Install
 
-Requirements: DSH `>=0.2.0-rc.1 <0.3.0-0 || >=0.2.2-0 <0.3.0-0`, Node `^22.19.0 || >=24.0.0`.
+Requirements: DSH `>=0.2.2-0 <0.3.0-0`, Node `^22.19.0 || >=24.0.0`.
 
 ```bash
 # from npm
@@ -34,10 +34,29 @@ dsh plugin --profile web add dsh-gemini-image
 dsh plugin --profile web add github:<user>/<repo>
 
 # from a local tarball produced by npm pack
-dsh plugin --profile web add ./dsh-gemini-image-0.2.0.tgz
+dsh plugin --profile web add ./dsh-gemini-image-0.3.0.tgz
 ```
 
 Use the profile you actually run (the examples use `web`). **Restart DSH after installing or updating**: the host half is loaded statically at boot, so a running process keeps the old code until it restarts.
+
+## Image composer (right sidebar, v0.3.0)
+
+The **生图 / Image** pill in the composer dock opens a right-sidebar tab (tab kind `dsh-gemini-image`). The tab is a small self-contained chat for image work; it never inserts anything into the main conversation. If the `sidebarRight` / `sidebarRightTabs` services are absent the pill and tab are skipped silently and the rest of the plugin keeps working.
+
+- **Models**: read from the DSH model directory for the current session (`modelDirectories.directoryFor(sessionId)`), including reasoning effort when the model declares it. The composer keeps its own selection state (browser `localStorage`; it never changes the session's current model, and is restored after a reload). The directory carries no output-modality flag; the host's `/generate-config` reports per-provider `imageCapable` (`api === 'google-generative-ai'` with a declared `apiKeyEnv`) and `hasKey` (a credential can be resolved), returning only `id`, `displayName`, `models` and these two flags — no endpoint or key. The dropdown marks each entry "image-capable / image-capable (no key) / not image-capable" and defaults to an image-capable model, preferring ones with a resolvable key (ids/names containing image, nano-banana, banana, imagen first). Manually choosing a non-image-capable model is flagged locally before sending (`sideNoImageModel`); the host still only allows providers whose `api` is `google-generative-ai` (a custom `baseURL` is honoured) and answers `400 unsupported_provider` otherwise.
+- **Image limits**: the client imposes no artificial count or byte limit (see `docs/PLAN-0.3.0.md` §2/§3.2); only the server-side **64MB request-body cap** on `POST /generations` remains (protocol boundary; exceeding it returns `413 body_too_large`). Base64 inflates images by about 4/3, so size the batch accordingly.
+- **Reusing results**: every generated image has a "Use as input" action that adds it to the next turn's inputs (picking the same result twice keeps one entry); on send the client reads its bytes back through `GET /result-image` and inlines them.
+- **Errors**: the UI shows localized text for known error codes (zh/en) and keeps the server `error` string only as a hover `title` for diagnosis.
+- **Endpoints / credentials**: never stored by the plugin. The host reads the `llm-pi-ai` entry from the loader (`loader.entries()` on DSH 0.2.2-rc.5, falling back to `loader.store['llm-pi-ai']`) and resolves `apiKeyEnv` with `ctx.credentials.resolve(...)`; the key is sent as `x-goog-api-key`, is never returned to the page and is redacted from logs.
+- **Session images (full history)**: the "Session images N" button opens the candidate panel. It merges user image attachments from the current chat window and from the full session log — the host `GET /session-images` reads `session.v4.jsonl.zstd` / `session.jsonl.zstd` (frame-by-frame zstd), takes the image-block attachment references from `user/message` events, and de-duplicates by `attachmentId`; it returns references only, never image bytes (an absent or unreadable log yields an empty list). Click a candidate to add/remove it for the turn; local files can be added via file picker, drag & drop and paste (JPEG/PNG/WebP only). The selected images and the prompt are sent as one user turn. Earlier turns are not replayed (Gemini image models require each historical `thoughtSignature` verbatim, which the record does not keep); the transcript is kept for display in the record.
+- **Hover preview and no file names**: picked-image chips and session-image candidates no longer show the image file name — with a preview they show only a thumbnail, without one they fall back to the generic text "Image" (`sideImage`). Hovering (or keyboard-focusing) a candidate thumbnail pops a large preview above the panel (max 240px tall, `object-fit: contain`; it disappears on leave/blur).
+- **Native-style UI**: the sidebar is rebuilt on DSH's design tokens (`--dsw-alias-*` / `--dsw-specific-*`), following the native light/dark themes, type scale, radii and focus styles.
+- **Output**: generated images are landed through the same `land` path as before (`gen-<timestamp>-<index>.<ext>`, no overwrite, workdir only) and shown in the tab. The record stores references only.
+- **Records**: `$DSH_HOME/plugin-data/dsh-gemini-image/generations/<sha256(sessionId)>.json`, atomic write, at most 50 records per session, prompt/text clipped to 4000 chars.
+- **Cancel**: while generating, the send button becomes **Cancel**; it calls `DELETE /generations/{id}?sessionId=…`, the host aborts the upstream request and records a `cancelled` entry (prompt and picked images stay).
+- **Reopen after refresh**: if the composer tab was active before a page refresh, the plugin re-selects it automatically; if it was closed, open it with the **生图 / Image** pill in the composer dock.
+- **Routes** (prefix `/plugins/dsh-gemini-image`; every request passes authentication, the same-origin fence and the JSON requirement): image-composer routes `POST /generations`, `GET /generations?sessionId=…`, `GET /generations/{id}?sessionId=…`, `DELETE /generations/{id}?sessionId=…` (aborts an in-flight generation, otherwise deletes the record), `GET /session-images?sessionId=…` (returns the user-image attachment references found in the session log only), `GET/HEAD /result-image?sessionId=…&file=…` (only files referenced by a record, inside the session working directory, extension matched to MIME), `GET /generate-config`; the settings page keeps using `GET/POST /providers`.
+- **Security boundary**: host credentials never touch disk — the plugin stores no keys; the host reads `apiKeyEnv` from the `llm-pi-ai` config, resolves it in memory via `ctx.credentials.resolve(...)`, and sends it upstream as `x-goog-api-key` only; it is never returned to the page and is redacted from logs. Every route first goes through `connection.requestRejection` (missing auth service → `503 auth_unavailable`, fail-closed; a rejection returns its status, 403 by default) and then the same-origin fence (`Sec-Fetch-Site` only `same-origin`/`none`; `Origin` must equal `Host`); non-GET/HEAD requests must be `content-type: application/json` (415). Body caps: `providers` 1MB, `generations` 64MB (`413 body_too_large`). Upstream: 180 s timeout, 96MB response cap, redirects refused (`redirect_blocked`). Generation records store file references and clipped text (4000 chars) only — no image bytes or credentials; `result-image` realpath-checks that the file is inside the session working directory and matches its MIME to the extension; `session-images` returns attachment references only.
 
 ## Configuration
 
@@ -74,11 +93,20 @@ Rules are persisted through the profile's config editor (the cordis config layer
 - **No session working directory**: nothing is written. The plugin deliberately refuses to fall back to the process cwd.
 - **No duplicate reference**: only the file names actually written are compared, and only against the last 8192 characters of the model's text. If the model already wrote the image file name there, the reference is not appended again.
 - **Path-only built-ins**: `openai-chat` and `anthropic` match any host with that path (including the official endpoints, as noted above). If that is too broad for you, remove the built-in rule and add a host-scoped custom rule.
+- **Image composer is stateless across turns**: each send includes only the current turn's images and prompt; earlier turns stay in the transcript but are not replayed (Gemini image models reject history without the original `thoughtSignature`).
+- **Full session-image history depends on the session log**: it reads `session.v4.jsonl.zstd` / `session.jsonl.zstd` (frame-wise zstd); if the log is missing, in another format or fails to decompress, the panel only contains the images available in the current chat window.
+- **Preview degradation**: without `uiConversation.imageUrl` or when loading a preview fails, candidates and picked chips show the generic "Image" placeholder (still selectable/removable) and never a file name.
+- **No output-modality filter**: the model directory does not say which models can output images; the host allows only `google-generative-ai` providers, and other models fail at send time.
+- **Record retention**: at most 50 records per session (oldest dropped), prompt/text capped at 4000 characters; generated image files in the workspace are not deleted when a record is removed.
+- **Record writes are single-process**: generations in the same session are serialized in-process; the record file is last-write-wins if two processes write it.
 - **Diagnostics**: set `DSH_GEMINI_IMAGE_DEBUG=1` (or create a `.debug` file next to `index.js`) to log to `~/.dsh/logs/dsh-gemini-image.log`; the log rotates at 2 MB, only one previous file (`.1`) is kept (a failed rotation is silently skipped), and `key` / `token` / `api_key` query parameters are redacted.
 
 ## Documentation
 
-- [docs/FIX-PLAN.md](docs/FIX-PLAN.md) — implementation and fix log, including the review findings (Chinese).
+- [docs/RELEASE-0.3.0.md](docs/RELEASE-0.3.0.md) — 0.3.0 release notes: new features, fixes, compatibility and security boundary (Chinese).
+- [docs/PLAN-0.3.0.md](docs/PLAN-0.3.0.md) — v0.3.0 plan and implementation record (Chinese).
+- [docs/UI-SPEC-v0.3.1.md](docs/UI-SPEC-v0.3.1.md) — sidebar UI spec and native-alignment diff table (Chinese).
+- [docs/FIX-0.2.2-ref-undefined.md](docs/FIX-0.2.2-ref-undefined.md) — 0.2.2 fix write-up: settings card blank after "New rule" (Chinese).
 - [docs/LICENSE-DECISION.md](docs/LICENSE-DECISION.md) — why MIT was chosen (Chinese).
 
 `docs/` is not shipped in the npm tarball (it is outside the `files` whitelist); read it in the repository.

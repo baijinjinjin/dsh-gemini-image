@@ -30,11 +30,14 @@
  */
 
 import { appendFile, writeFile } from 'node:fs/promises'
-import { existsSync, appendFileSync, renameSync, statSync } from 'node:fs'
+import { existsSync, appendFileSync, readFileSync, readdirSync, realpathSync, renameSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { basename, dirname, isAbsolute, join } from 'node:path'
+import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { zstdDecompressSync } from 'node:zlib'
 import { DEFAULT_PROVIDERS, buildProviders, extractImages, matchProvider } from './lib/protocols.js'
+import { GenerateInputError, IMAGE_MIMES, buildGenerateRequest, collectGenerated } from './lib/generate.js'
+import { appendRecord, createRecordId, findRecord, isRecordId, readSessionRecords, removeRecord } from './lib/records.js'
 
 const HOST = 'generativelanguage.googleapis.com'
 /** 同时认 `:generateContent` 与流式的 `:streamGenerateContent`。 */
@@ -206,9 +209,10 @@ function writableOf(images) {
     if (typeof image?.data !== 'string') continue
     // 只接受白名单图片类型：text/plain 之类一律跳过，否则 mimeType 会成为
     // 「任意文件写入」的载体（模型被注入时可借它往工作区写 .npmrc/.env）。
-    const ext = IMAGE_EXT[String(image.mimeType ?? '').toLowerCase()]
+    const mimeType = String(image.mimeType ?? '').toLowerCase()
+    const ext = IMAGE_EXT[mimeType]
     if (ext === undefined) continue
-    if (!out.some((item) => item.data === image.data)) out.push({ data: image.data, ext })
+    if (!out.some((item) => item.data === image.data)) out.push({ data: image.data, ext, mimeType })
   }
   return out
 }
@@ -352,6 +356,18 @@ export function apply(ctx, config) {
    * @returns {Promise<string[]>} 已落盘的文件名。
    */
   async function land(collected, sessionId) {
+    const written = await landDetailed(collected, sessionId)
+    return written.map((item) => item.file)
+  }
+
+  /**
+   * 落盘并返回每张图的文件名/mime/字节数（生图记录需要 mime 与字节数）。
+   * @param {{images: Array<{data: string, mimeType: string}>, texts: string[]}} collected - 协议层提取结果。
+   * @param {string | undefined} sessionId - 会话 id。
+   * @param {{declared?: boolean, prefix?: string}} [options] - declared=false 时不采用模型文本里声明的文件名。
+   * @returns {Promise<Array<{file: string, mimeType: string, bytes: number}>>} 已落盘的图片。
+   */
+  async function landDetailed(collected, sessionId, options = {}) {
     const images = writableOf(collected?.images ?? [])
     if (images.length === 0) return []
 
@@ -359,16 +375,21 @@ export function apply(ctx, config) {
     trace(`dir=${dir ?? '(none)'} images=${images.length}`)
     if (dir === undefined) return []
 
+    const prefix =
+      typeof options.prefix === 'string' && /^[A-Za-z0-9_-]{1,20}$/.test(options.prefix) ? options.prefix : 'gemini'
     // 模型文本里可能引用多张图，按出现顺序依次取名；取不到就用时间戳兜底。
-    const declared = (collected?.texts ?? [])
-      .join('\n')
-      .split('\n')
-      .map((line) => safeName(referencedName(line) ?? ''))
-      .filter((name) => name !== undefined)
+    const declared =
+      options.declared === false
+        ? []
+        : (collected?.texts ?? [])
+            .join('\n')
+            .split('\n')
+            .map((line) => safeName(referencedName(line) ?? ''))
+            .filter((name) => name !== undefined)
 
     const written = []
     let index = 0
-    for (const { data, ext } of images) {
+    for (const { data, ext, mimeType } of images) {
       let buffer
       try {
         buffer = Buffer.from(data, 'base64')
@@ -384,14 +405,14 @@ export function apply(ctx, config) {
       // 这类名字一律回退到插件生成名，避免任意文件写入。
       const candidate = declared[index]
       const preferred = candidate !== undefined && STRICT_IMAGE_NAME.test(candidate) ? candidate : undefined
-      const base = preferred ?? `gemini-${Date.now()}-${index}.${ext}`
+      const base = preferred ?? `${prefix}-${Date.now()}-${index}.${ext}`
       // 绝不覆盖已有文件：冲突时换一个唯一名，而不是放弃这张图。
-      const names = [base, `gemini-${Date.now()}-${index}-${randomTag()}.${ext}`]
+      const names = [base, `${prefix}-${Date.now()}-${index}-${randomTag()}.${ext}`]
       for (const name of names) {
         try {
           await writeFile(join(dir, name), buffer, { flag: 'wx' })
           trace(`wrote ${join(dir, name)} ${buffer.length}B`)
-          written.push(name)
+          written.push({ file: name, mimeType, bytes: buffer.length })
           break
         } catch (error) {
           if (error?.code !== 'EEXIST') {
@@ -682,15 +703,15 @@ export function apply(ctx, config) {
   boot(`fetch patched (was=${original === undefined ? 'none' : 'fn'})`)
   ctx.effect(() => dispose)
 
-  installSettingsApi(ctx, pluginConfig)
+  installSettingsApi(ctx, pluginConfig, { landDetailed, workingDirectory, original })
 }
 
 /**
- * 设置界面 API：让设置页读/写自定义 provider 规则。
+ * 插件 web API：设置页 providers 读写 + 生图 generate-config / generations / result-image。
  * 落盘交给 configEditor（它校验、串行化、必要时重启插件），插件自己不碰 cordis.patch.yml。
  * @param {object} ctx - cordis 上下文。
  */
-function installSettingsApi(ctx, config) {
+function installSettingsApi(ctx, config, deps) {
   /**
    * 校验一条用户规则：只收已知字段，写坏就整条拒绝（宁可少一条，不可写进坏配置）。
    * @param {unknown} raw - 用户提交的规则。
@@ -763,57 +784,146 @@ function installSettingsApi(ctx, config) {
   }
 
   /**
-   * 设置面板端点：GET 读当前规则，POST 保存。
+   * 全量 web API：providers（设置页）、generate-config、generations、generations/{id}、result-image。
+   * 每个请求：requestRejection 鉴权 → 同源围栏 → Content-Type → 路由。
    * @param {import('node:http').IncomingMessage} req - 请求。
    * @param {import('node:http').ServerResponse} res - 响应。
    */
-  const controlPanel = async (req, res) => {
-    const chunks = []
-    for await (const chunk of req) chunks.push(Buffer.from(chunk))
-    const bodyText = Buffer.concat(chunks).toString('utf8')
+  const handler = async (req, res) => {
     const method = String(req.method ?? 'GET').toUpperCase()
-    let suffix = ''
+    const rejection = authRejection(ctx, req)
+    if (rejection !== undefined) {
+      return sendJson(res, rejection.status, { ok: false, code: rejection.code, error: rejection.error })
+    }
+    const fence = fenceRejection(req)
+    if (fence !== undefined) {
+      return sendJson(res, fence.status, { ok: false, code: 'forbidden', error: fence.error })
+    }
+
+    let url
     try {
-      suffix = new URL(`http://127.0.0.1${typeof req.url === 'string' ? req.url : '/'}`).pathname.replace(
-        /^\/plugins\/dsh-gemini-image\/?/,
-        '',
-      )
+      url = new URL(`http://127.0.0.1${typeof req.url === 'string' ? req.url : '/'}`)
     } catch {
-      suffix = ''
+      return sendJson(res, 400, { ok: false, code: 'bad_request', error: '请求 URL 不合法' })
     }
-    /** @param {number} status @param {object} body */
-    const send = (status, body) => {
-      res.statusCode = status
-      res.setHeader('content-type', 'application/json; charset=utf-8')
-      res.end(JSON.stringify(body))
+    const suffix = url.pathname.replace(/^\/plugins\/dsh-gemini-image\/?/, '')
+    const isRead = method === 'GET' || method === 'HEAD'
+    const notAllowed = () =>
+      sendJson(res, 405, { ok: false, code: 'method_not_allowed', error: `method ${method} is not allowed` })
+    if (!isRead) {
+      const contentType = String(req.headers?.['content-type'] ?? '').toLowerCase()
+      if (!contentType.startsWith('application/json')) {
+        return sendJson(res, 415, { ok: false, code: 'unsupported_media_type', error: 'Content-Type 必须是 application/json' })
+      }
     }
-    if (suffix !== 'providers') return send(404, { ok: false, error: 'unknown route' })
-    if (method === 'GET' || method === 'HEAD') {
-      const disabled = Array.isArray(config?.disabled) ? config.disabled.filter((id) => typeof id === 'string') : []
-      return send(200, {
-        ok: true,
-        builtin: DEFAULT_PROVIDERS.map((p) => ({
-          id: p.id,
-          when: p.when,
-          protocol: p.protocol,
-          disabled: disabled.includes(p.id),
-        })),
-        custom: Array.isArray(config?.providers) ? config.providers : [],
-        disabled,
-      })
-    }
-    if (method !== 'POST') return send(405, { ok: false, error: `method ${method} is not allowed` })
-    let payload
+
     try {
-      payload = JSON.parse(bodyText)
-    } catch {
-      return send(400, { ok: false, error: '请求体不是合法 JSON' })
-    }
-    try {
-      await saveProviders(payload?.providers, payload?.disabled)
-      return send(200, { ok: true, note: '已保存；插件按新配置重启后生效' })
+      if (suffix === 'providers') {
+        if (isRead) {
+          const disabled = Array.isArray(config?.disabled) ? config.disabled.filter((id) => typeof id === 'string') : []
+          return sendJson(res, 200, {
+            ok: true,
+            builtin: DEFAULT_PROVIDERS.map((p) => ({
+              id: p.id,
+              when: p.when,
+              protocol: p.protocol,
+              disabled: disabled.includes(p.id),
+            })),
+            custom: Array.isArray(config?.providers) ? config.providers : [],
+            disabled,
+          })
+        }
+        if (method !== 'POST') return notAllowed()
+        let payload
+        try {
+          payload = await readJsonBody(req, MAX_BODY.providers)
+        } catch (error) {
+          if (isBodyError(error)) return sendJson(res, error.status, { ok: false, code: error.code, error: error.error })
+          throw error
+        }
+        try {
+          await saveProviders(payload?.providers, payload?.disabled)
+          return sendJson(res, 200, { ok: true, note: '已保存；插件按新配置重启后生效' })
+        } catch (error) {
+          return sendJson(res, 400, { ok: false, error: String(error?.message ?? error) })
+        }
+      }
+
+      if (suffix === 'generate-config') {
+        if (!isRead) return notAllowed()
+        return sendJson(res, 200, { ok: true, providers: await buildGenerateConfig(ctx) })
+      }
+
+      if (suffix === 'generations') {
+        if (isRead) {
+          const sessionId = validSessionId(url.searchParams.get('sessionId'))
+          if (sessionId === undefined) return sendJson(res, 400, { ok: false, code: 'bad_request', error: '缺少 sessionId' })
+          return sendJson(res, 200, { ok: true, records: readSessionRecords(sessionId) })
+        }
+        if (method !== 'POST') return notAllowed()
+        let payload
+        try {
+          payload = await readJsonBody(req, MAX_BODY.generations)
+        } catch (error) {
+          if (isBodyError(error)) return sendJson(res, error.status, { ok: false, code: error.code, error: error.error })
+          throw error
+        }
+        const outcome = await handleGenerate(ctx, payload, deps)
+        if (outcome.ok === true) return sendJson(res, 200, { ok: true, record: outcome.record })
+        return sendJson(res, outcome.status, {
+          ok: false,
+          code: outcome.code,
+          error: outcome.error,
+          record: outcome.record,
+        })
+      }
+
+      if (suffix === 'session-images') {
+        if (!isRead) return notAllowed()
+        const sessionId = validSessionId(url.searchParams.get('sessionId'))
+        if (sessionId === undefined) return sendJson(res, 400, { ok: false, code: 'bad_request', error: '缺少 sessionId' })
+        return sendJson(res, 200, { ok: true, images: readSessionUserImages(sessionId) })
+      }
+
+      if (suffix.startsWith('generations/')) {
+        let id
+        try {
+          id = decodeURIComponent(suffix.slice('generations/'.length))
+        } catch {
+          id = ''
+        }
+        if (!isRecordId(id)) return sendJson(res, 404, { ok: false, code: 'not_found', error: '记录不存在' })
+        const sessionId = validSessionId(url.searchParams.get('sessionId'))
+        if (sessionId === undefined) return sendJson(res, 400, { ok: false, code: 'bad_request', error: '缺少 sessionId' })
+        if (isRead) {
+          const record = findRecord(sessionId, id)
+          if (record === undefined) return sendJson(res, 404, { ok: false, code: 'not_found', error: '记录不存在' })
+          return sendJson(res, 200, { ok: true, record })
+        }
+        if (method === 'DELETE') {
+          const active = activeGenerations.get(id)
+          if (active !== undefined && active.sessionId === sessionId) {
+            active.controller.abort()
+            return sendJson(res, 200, { ok: true, aborted: true })
+          }
+          const removed = removeRecord(sessionId, id)
+          if (!removed) return sendJson(res, 404, { ok: false, code: 'not_found', error: '记录不存在' })
+          return sendJson(res, 200, { ok: true, deleted: true })
+        }
+        return notAllowed()
+      }
+
+      if (suffix === 'result-image') {
+        if (!isRead) return notAllowed()
+        return serveResultImage(res, method, url.searchParams.get('sessionId'), url.searchParams.get('file'), deps.workingDirectory)
+      }
+
+      return sendJson(res, 404, { ok: false, code: 'not_found', error: 'unknown route' })
     } catch (error) {
-      return send(400, { ok: false, error: String(error?.message ?? error) })
+      trace(`web api error: ${redact(String(error?.message ?? error))}`)
+      if (!res.writableEnded) {
+        sendJson(res, 500, { ok: false, code: 'internal_error', error: '服务内部错误' })
+      }
     }
   }
 
@@ -826,10 +936,588 @@ function installSettingsApi(ctx, config) {
         server.register({
           kind: 'prefix',
           path: '/plugins/dsh-gemini-image',
-          handler: controlPanel,
+          handler,
         }),
-      'dsh-gemini-image: settings api',
+      'dsh-gemini-image: web api',
     )
-    boot('settings api mounted at /plugins/dsh-gemini-image/providers')
+    boot('web api mounted at /plugins/dsh-gemini-image')
   })
+}
+
+/** POST body 上限：providers 配置很小，生图（含图片 base64）放宽到 64MB。 */
+const MAX_BODY = { providers: 1024 * 1024, generations: 64 * 1024 * 1024 }
+/** result-image 返回的图片大小上限。 */
+const MAX_RESULT_IMAGE_BYTES = 64 * 1024 * 1024
+/** 上游生成响应的大小上限。 */
+const MAX_UPSTREAM_RESPONSE = 96 * 1024 * 1024
+/** 单次生图的上游超时。 */
+const GENERATE_TIMEOUT_MS = 180_000
+/** 正在进行的生成：recordId → { controller, sessionId }（DELETE 用来中止上游）。 */
+const activeGenerations = new Map()
+const PROVIDER_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,80}$/
+const RESULT_FILE_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,120}$/
+const IMAGE_MIME_BY_EXT = { jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', webp: 'image/webp' }
+
+function isBodyError(error) {
+  return error !== null && typeof error === 'object' && Number.isInteger(error.status)
+}
+
+function sendJson(res, status, body) {
+  if (res.writableEnded) return
+  const text = JSON.stringify(body)
+  res.statusCode = status
+  res.setHeader('content-type', 'application/json; charset=utf-8')
+  res.setHeader('cache-control', 'no-store')
+  res.setHeader('x-content-type-options', 'nosniff')
+  res.setHeader('content-length', String(Buffer.byteLength(text)))
+  res.end(text)
+}
+
+/**
+ * 每请求鉴权：DSH connection.requestRejection（Host/Origin 围栏 + 已认证 Peer）。
+ * 服务不可用时 fail-closed（503）。
+ * @param {object} ctx - cordis 上下文。
+ * @param {import('node:http').IncomingMessage} req - 请求。
+ * @returns {{status: number, code: string, error: string} | undefined} 拒绝信息。
+ */
+function authRejection(ctx, req) {
+  let connection
+  try {
+    connection = typeof ctx.get === 'function' ? ctx.get('connection') : undefined
+  } catch {
+    connection = undefined
+  }
+  if (connection === undefined || connection === null || typeof connection.requestRejection !== 'function') {
+    return { status: 503, code: 'auth_unavailable', error: '鉴权服务不可用，拒绝请求' }
+  }
+  let result
+  try {
+    result = connection.requestRejection({ headers: req.headers ?? {} })
+  } catch {
+    return { status: 403, code: 'forbidden', error: 'forbidden' }
+  }
+  if (result === undefined || result === null || result === false) return undefined
+  const status = typeof result === 'number' && result >= 400 && result <= 599 ? result : 403
+  return { status, code: status === 401 ? 'unauthorized' : 'forbidden', error: status === 401 ? 'unauthorized' : 'forbidden' }
+}
+
+/**
+ * 插件自己的同源校验（defense in depth）：Sec-Fetch-Site 只允许 same-origin/none，
+ * 带 Origin 时必须与 Host 一致。
+ * @param {import('node:http').IncomingMessage} req - 请求。
+ * @returns {{status: number, error: string} | undefined} 拒绝信息。
+ */
+function fenceRejection(req) {
+  const headers = req.headers ?? {}
+  const site = headers['sec-fetch-site']
+  if (typeof site === 'string' && site !== '' && site !== 'same-origin' && site !== 'none') {
+    return { status: 403, error: 'cross-site request refused' }
+  }
+  const origin = headers.origin
+  if (typeof origin === 'string' && origin !== '') {
+    let host
+    try {
+      host = new URL(origin).host.toLowerCase()
+    } catch {
+      return { status: 403, error: 'cross-origin request refused' }
+    }
+    const expected = typeof headers.host === 'string' ? headers.host.toLowerCase() : ''
+    if (host === '' || expected === '' || host !== expected) {
+      return { status: 403, error: 'cross-origin request refused' }
+    }
+  }
+  return undefined
+}
+
+function validSessionId(raw) {
+  return typeof raw === 'string' && raw.trim() !== '' && raw.length <= 200 ? raw.trim() : undefined
+}
+
+// ── 会话历史里的用户图片（读完整 session 日志，不受聊天加载窗口限制） ──
+const ZSTD_MAGIC = Buffer.from([0x28, 0xb5, 0x2f, 0xfd])
+
+/** 会话日志根目录：$DSH_HOME/sessions（没设 DSH_HOME 时用 ~/.dsh）。 */
+function sessionRoot() {
+  const home = typeof process.env.DSH_HOME === 'string' && process.env.DSH_HOME !== '' ? process.env.DSH_HOME : join(homedir(), '.dsh')
+  return join(home, 'sessions')
+}
+
+/** 找出 sessionId 对应的会话日志文件：sessions/<工作目录编码>/<sessionId>/session.v4.jsonl.zstd。 */
+function findSessionLog(sessionId) {
+  if (sessionId.includes('/') || sessionId.includes('\\') || sessionId.includes('..')) return undefined
+  const root = sessionRoot()
+  let workspaces
+  try {
+    workspaces = readdirSync(root, { withFileTypes: true })
+  } catch {
+    return undefined
+  }
+  for (const ws of workspaces) {
+    if (!ws.isDirectory()) continue
+    const dir = join(root, ws.name, sessionId)
+    for (const name of ['session.v4.jsonl.zstd', 'session.jsonl.zstd']) {
+      const file = join(dir, name)
+      if (existsSync(file)) return file
+    }
+  }
+  return undefined
+}
+
+/**
+ * 读完整会话日志，返回用户消息里所有图片的 attachment 引用（去重、按出现顺序）。
+ * 日志是分帧 zstd：按 magic 切帧逐帧解压（Node 的 zstdDecompressSync 只解第一帧）。
+ */
+function readSessionUserImages(sessionId) {
+  const file = findSessionLog(sessionId)
+  if (file === undefined) return []
+  let buf
+  try {
+    buf = readFileSync(file)
+  } catch {
+    return []
+  }
+  const out = []
+  const seen = new Set()
+  let pos = buf.indexOf(ZSTD_MAGIC)
+  while (pos >= 0 && pos < buf.length) {
+    let end = buf.indexOf(ZSTD_MAGIC, pos + 4)
+    if (end < 0) end = buf.length
+    let plain
+    try {
+      plain = zstdDecompressSync(buf.subarray(pos, end)).toString('utf8')
+    } catch {
+      pos = end
+      continue
+    }
+    for (const line of plain.split('\n')) {
+      if (line === '') continue
+      let event
+      try {
+        event = JSON.parse(line)
+      } catch {
+        continue
+      }
+      if (!event || event.type !== 'user/message' || !event.data || !Array.isArray(event.data.content)) continue
+      for (const block of event.data.content) {
+        if (!block || block.type !== 'image' || !block.attachment) continue
+        const attachment = block.attachment
+        const id = typeof attachment.attachmentId === 'string' ? attachment.attachmentId : ''
+        if (id === '' || seen.has(id)) continue
+        seen.add(id)
+        out.push(attachment)
+      }
+    }
+    pos = end
+  }
+  return out
+}
+
+/**
+ * 带大小上限的 JSON body 读取。
+ * @param {import('node:http').IncomingMessage} req - 请求。
+ * @param {number} maxBytes - 上限。
+ * @returns {Promise<unknown>} 解析后的 JSON。
+ */
+function readJsonBody(req, maxBytes) {
+  return new Promise((resolvePromise, rejectPromise) => {
+    let settled = false
+    const done = (fn, value) => {
+      if (settled) return
+      settled = true
+      fn(value)
+    }
+    const declared = Number(req.headers?.['content-length'])
+    if (Number.isFinite(declared) && declared > maxBytes) {
+      done(rejectPromise, { status: 413, code: 'body_too_large', error: '请求体过大' })
+      return
+    }
+    const chunks = []
+    let size = 0
+    req.on('data', (chunk) => {
+      if (settled) return
+      const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
+      size += buffer.length
+      if (size > maxBytes) {
+        done(rejectPromise, { status: 413, code: 'body_too_large', error: '请求体过大' })
+        req.resume?.()
+        return
+      }
+      chunks.push(buffer)
+    })
+    req.on('end', () => {
+      if (settled) return
+      const text = Buffer.concat(chunks).toString('utf8')
+      if (text === '') return done(rejectPromise, { status: 400, code: 'bad_json', error: '请求体不能为空' })
+      try {
+        done(resolvePromise, JSON.parse(text))
+      } catch {
+        done(rejectPromise, { status: 400, code: 'bad_json', error: '请求体不是合法 JSON' })
+      }
+    })
+    req.on('error', (error) =>
+      done(rejectPromise, { status: 400, code: 'bad_request', error: String(error?.message ?? error) }),
+    )
+    req.on('aborted', () => done(rejectPromise, { status: 400, code: 'aborted', error: '请求被中止' }))
+  })
+}
+
+/** 读当前 profile 的 llm-pi-ai provider 配置（每次现取，不缓存）。 */
+function readLlmProviders(ctx) {
+  try {
+    const loader = typeof ctx.get === 'function' ? ctx.get('loader') : undefined
+    // DSH 0.2.2-rc.5：loader.store 顶层没有 'llm-pi-ai'（只有 include）；
+    // 真实条目由 loader.entries() 返回，options.id / options.name 标识 llm-pi-ai。
+    if (loader !== null && typeof loader === 'object' && typeof loader.entries === 'function') {
+      for (const entry of loader.entries()) {
+        const options = entry?.options
+        const id = typeof options?.id === 'string' ? options.id : ''
+        const name = typeof options?.name === 'string' ? options.name : ''
+        if (id !== 'llm-pi-ai' && !name.includes('llm-pi-ai')) continue
+        const providers = options?.config?.providers
+        if (providers !== null && typeof providers === 'object' && !Array.isArray(providers)) return providers
+      }
+    }
+    // 旧版本/测试替身：store['llm-pi-ai'].options.config.providers（以及 include 索引写法）。
+    for (const entry of [loader?.store?.['llm-pi-ai'], loader?.store?.include?.['llm-pi-ai']]) {
+      const providers = entry?.options?.config?.providers
+      if (providers !== null && typeof providers === 'object' && !Array.isArray(providers)) return providers
+    }
+  } catch {
+    // 读取失败按「没有配置」处理。
+  }
+  return undefined
+}
+
+/** 从 DSH credentials 服务取 apiKey；绝不返回/记录密钥内容。 */
+async function resolveApiKey(ctx, ref) {
+  if (typeof ref !== 'string' || ref === '') return undefined
+  try {
+    const credentials = typeof ctx.get === 'function' ? ctx.get('credentials') : undefined
+    if (credentials === undefined || credentials === null || typeof credentials.resolve !== 'function') return undefined
+    const resolved = await credentials.resolve(ref)
+    if (typeof resolved === 'string') return resolved !== '' ? resolved : undefined
+    if (resolved !== null && typeof resolved === 'object' && typeof resolved.value === 'string' && resolved.value !== '') {
+      return resolved.value
+    }
+    return undefined
+  } catch {
+    return undefined
+  }
+}
+
+/** generate-config：给侧边栏的 provider 列表（是否有凭据、是否生图协议）。 */
+async function buildGenerateConfig(ctx) {
+  const providers = readLlmProviders(ctx)
+  const list = []
+  if (providers !== undefined) {
+    for (const [id, entry] of Object.entries(providers)) {
+      if (entry === null || typeof entry !== 'object') continue
+      const api =
+        typeof entry.api === 'string' && entry.api !== '' ? entry.api : id === 'google' ? 'google-generative-ai' : ''
+      const apiKeyEnv = typeof entry.apiKeyEnv === 'string' && entry.apiKeyEnv !== '' ? entry.apiKeyEnv : undefined
+      const imageCapable = api === 'google-generative-ai' && apiKeyEnv !== undefined
+      const hasKey = imageCapable ? (await resolveApiKey(ctx, apiKeyEnv)) !== undefined : false
+      const models = []
+      for (const raw of Array.isArray(entry.models) ? entry.models : []) {
+        const modelId = typeof raw === 'string' ? raw : typeof raw?.id === 'string' ? raw.id : undefined
+        if (modelId !== undefined && modelId !== '') models.push(modelId)
+      }
+      list.push({
+        id,
+        displayName: typeof entry.displayName === 'string' && entry.displayName !== '' ? entry.displayName : id,
+        imageCapable,
+        hasKey,
+        models,
+      })
+    }
+  }
+  return list
+}
+
+/**
+ * 处理 POST /generations：校验输入 → 调上游 → 落盘 → 记 GenerationRecord。
+ * @param {object} ctx - cordis 上下文。
+ * @param {unknown} payload - 请求体。
+ * @param {{landDetailed: Function, workingDirectory: Function, original: Function}} deps - apply 传入的能力。
+ * @returns {Promise<object>} 结果（ok/status/code/error/record）。
+ */
+async function handleGenerate(ctx, payload, deps) {
+  if (payload === null || typeof payload !== 'object' || Array.isArray(payload)) {
+    return { ok: false, status: 400, code: 'bad_request', error: '请求体必须是对象' }
+  }
+  const sessionId = validSessionId(payload.sessionId)
+  if (sessionId === undefined) return { ok: false, status: 400, code: 'bad_request', error: 'sessionId 不合法' }
+  const provider = typeof payload.provider === 'string' ? payload.provider.trim() : ''
+  if (!PROVIDER_ID_PATTERN.test(provider)) {
+    return { ok: false, status: 400, code: 'bad_request', error: 'provider 不合法' }
+  }
+  const model = typeof payload.model === 'string' ? payload.model.trim() : ''
+  if (model === '' || model.length > 200) return { ok: false, status: 400, code: 'bad_request', error: 'model 不合法' }
+  const prompt = typeof payload.prompt === 'string' ? payload.prompt : ''
+  if (prompt.trim() === '') return { ok: false, status: 400, code: 'bad_request', error: 'prompt 不能为空' }
+  const images = []
+  for (const raw of Array.isArray(payload.images) ? payload.images : []) {
+    if (raw === null || typeof raw !== 'object') {
+      return { ok: false, status: 400, code: 'bad_request', error: 'images 项必须是对象' }
+    }
+    const mimeType = String(raw.mimeType ?? '').toLowerCase()
+    if (!IMAGE_MIMES.has(mimeType)) {
+      return { ok: false, status: 400, code: 'bad_request', error: '图片 mimeType 不在白名单内' }
+    }
+    const data = raw.data
+    if (typeof data !== 'string' || data.length === 0 || data.length % 4 !== 0 || !/^[A-Za-z0-9+/]+={0,2}$/.test(data)) {
+      return { ok: false, status: 400, code: 'bad_request', error: '图片 data 必须是 base64 字符串' }
+    }
+    images.push({ mimeType, data })
+  }
+  if (deps.workingDirectory(sessionId) === undefined) {
+    return { ok: false, status: 400, code: 'unknown_session', error: '会话不存在或没有工作目录' }
+  }
+  let id
+  if (payload.id !== undefined && payload.id !== null && payload.id !== '') {
+    if (!isRecordId(payload.id)) return { ok: false, status: 400, code: 'bad_request', error: 'id 不合法' }
+    if (findRecord(sessionId, payload.id) !== undefined || activeGenerations.get(payload.id) !== undefined) {
+      return { ok: false, status: 409, code: 'id_conflict', error: '记录 id 已被占用' }
+    }
+    id = payload.id
+  }
+  return runGeneration(ctx, deps, { sessionId, provider, model, prompt, images, id })
+}
+
+/**
+ * 执行一次生图：读 provider 配置与凭据 → 白名单请求体 → 固定端点 → 拒绝重定向 → 落盘 → 记记录。
+ * @param {object} ctx - cordis 上下文。
+ * @param {{landDetailed: Function, workingDirectory: Function, original: Function}} deps - 能力。
+ * @param {{sessionId: string, provider: string, model: string, prompt: string, images: Array}} input - 输入。
+ * @returns {Promise<object>} 结果。
+ */
+async function runGeneration(ctx, deps, input) {
+  const started = Date.now()
+  const id = typeof input.id === 'string' && isRecordId(input.id) ? input.id : createRecordId()
+  const controller = new AbortController()
+  activeGenerations.set(id, { controller, sessionId: input.sessionId })
+  const baseRecord = {
+    id,
+    createdAt: new Date().toISOString(),
+    provider: input.provider,
+    model: input.model,
+    prompt: input.prompt,
+    inputMimes: input.images.map((image) => image.mimeType),
+    text: '',
+    images: [],
+    status: 'ok',
+    durationMs: 0,
+  }
+  const fail = (status, code, message) => {
+    const safe = redact(String(message ?? '')).slice(0, 500)
+    baseRecord.status = 'error'
+    baseRecord.error = { code, message: safe }
+    baseRecord.durationMs = Date.now() - started
+    try {
+      appendRecord(input.sessionId, baseRecord)
+    } catch (error) {
+      trace(`record write failed: ${error?.message ?? error}`)
+    }
+    return { ok: false, status, code, error: safe, record: baseRecord }
+  }
+  try {
+    const providers = readLlmProviders(ctx)
+    const providerConfig = providers?.[input.provider]
+    if (providerConfig === null || typeof providerConfig !== 'object') {
+      return fail(400, 'unknown_provider', `provider ${input.provider} 未在 DSH 模型配置中声明`)
+    }
+    const api =
+      typeof providerConfig.api === 'string' && providerConfig.api !== ''
+        ? providerConfig.api
+        : input.provider === 'google'
+          ? 'google-generative-ai'
+          : ''
+    if (api !== 'google-generative-ai') {
+      return fail(400, 'unsupported_provider', `provider ${input.provider} 不是 google-generative-ai 协议，不能用于生图`)
+    }
+    const baseRaw =
+      typeof providerConfig.baseURL === 'string' && providerConfig.baseURL !== ''
+        ? providerConfig.baseURL
+        : 'https://generativelanguage.googleapis.com'
+    let base
+    try {
+      base = new URL(baseRaw)
+    } catch {
+      return fail(400, 'invalid_base_url', '模型 provider 的 baseURL 不是合法 URL')
+    }
+    if (base.protocol !== 'https:' && base.protocol !== 'http:') {
+      return fail(400, 'invalid_base_url', 'baseURL 只支持 http/https')
+    }
+    if (base.username !== '' || base.password !== '') {
+      return fail(400, 'invalid_base_url', 'baseURL 不允许携带凭据')
+    }
+    const apiKey = await resolveApiKey(ctx, providerConfig.apiKeyEnv)
+    if (apiKey === undefined) {
+      return fail(400, 'missing_credential', `provider ${input.provider} 缺少凭据（apiKeyEnv=${String(providerConfig.apiKeyEnv ?? '')}）`)
+    }
+    const request = buildGenerateRequest({
+      protocol: 'gemini',
+      model: input.model,
+      contents: [
+        {
+          role: 'user',
+          parts: [
+            ...input.images.map((image) => ({ inlineData: { mimeType: image.mimeType, data: image.data } })),
+            { text: input.prompt },
+          ],
+        },
+      ],
+    })
+    const target = `${base.href.replace(/\/+$/, '')}${request.path}`
+    const response = await deps.original(target, {
+      method: 'POST',
+      redirect: 'manual',
+      signal:
+        typeof AbortSignal.any === 'function'
+          ? AbortSignal.any([controller.signal, AbortSignal.timeout(GENERATE_TIMEOUT_MS)])
+          : controller.signal,
+      headers: {
+        'content-type': 'application/json',
+        accept: 'application/json',
+        'x-goog-api-key': apiKey,
+      },
+      body: JSON.stringify(request.body),
+    })
+    if (response.status >= 300 && response.status < 400) {
+      return fail(502, 'redirect_blocked', `上游返回重定向（${response.status}），已拒绝跟随`)
+    }
+    const textBody = await readResponseTextLimited(response, MAX_UPSTREAM_RESPONSE)
+    if (!response.ok) {
+      let message = textBody.slice(0, 300).replace(/\s+/g, ' ').trim()
+      try {
+        const parsed = JSON.parse(textBody)
+        const upstream = parsed?.error
+        if (upstream !== null && typeof upstream === 'object') {
+          message = `${upstream.status ?? upstream.code ?? response.status}: ${String(upstream.message ?? message)}`.slice(0, 300)
+        }
+      } catch {
+        // 非 JSON 错误体，保留截断后的原文。
+      }
+      return fail(502, 'upstream_error', `上游返回 ${response.status}：${message}`)
+    }
+    let parsed
+    try {
+      parsed = JSON.parse(textBody)
+    } catch {
+      return fail(502, 'bad_upstream_json', '上游响应不是合法 JSON')
+    }
+    const collected = collectGenerated('gemini', parsed)
+    const landed = await deps.landDetailed({ images: collected.images, texts: [] }, input.sessionId, {
+      prefix: 'gen',
+      declared: false,
+    })
+    baseRecord.text = collected.text
+    baseRecord.images = landed
+    baseRecord.status = 'ok'
+    baseRecord.durationMs = Date.now() - started
+    try {
+      appendRecord(input.sessionId, baseRecord)
+    } catch (error) {
+      trace(`record write failed: ${error?.message ?? error}`)
+    }
+    return { ok: true, record: baseRecord }
+  } catch (error) {
+    if (controller.signal.aborted) return fail(400, 'cancelled', '生成已取消')
+    if (error?.name === 'TimeoutError' || error?.name === 'AbortError') return fail(504, 'timeout', '生图超时')
+    if (error instanceof GenerateInputError) return fail(400, 'invalid_generate_input', error.message)
+    if (error?.name === 'ResponseTooLarge') return fail(502, 'upstream_too_large', '上游响应过大')
+    return fail(502, 'generate_failed', error?.message ?? String(error))
+  } finally {
+    const active = activeGenerations.get(id)
+    if (active !== undefined && active.controller === controller) activeGenerations.delete(id)
+  }
+}
+
+/** 读取上游响应文本，超上限即中止（不把无界响应读进内存）。 */
+async function readResponseTextLimited(response, maxBytes) {
+  const declared = Number(response.headers?.get?.('content-length'))
+  if (Number.isFinite(declared) && declared > maxBytes) {
+    const error = new Error('上游响应过大')
+    error.name = 'ResponseTooLarge'
+    throw error
+  }
+  if (response.body === null || response.body === undefined || typeof response.body.getReader !== 'function') {
+    const text = await response.text()
+    return text.length > maxBytes ? text.slice(0, maxBytes) : text
+  }
+  const reader = response.body.getReader()
+  const chunks = []
+  let size = 0
+  for (;;) {
+    const { done, value } = await reader.read()
+    if (done) break
+    size += value.byteLength
+    if (size > maxBytes) {
+      try {
+        await reader.cancel()
+      } catch {
+        // 取消失败不影响抛错。
+      }
+      const error = new Error('上游响应过大')
+      error.name = 'ResponseTooLarge'
+      throw error
+    }
+    chunks.push(Buffer.from(value))
+  }
+  return Buffer.concat(chunks).toString('utf8')
+}
+
+/**
+ * GET /result-image：只返回记录里引用过、位于该会话工作目录内、且真实路径仍在目录内的图片。
+ * @param {import('node:http').ServerResponse} res - 响应。
+ * @param {string} method - GET/HEAD。
+ * @param {string | null} sessionIdRaw - sessionId。
+ * @param {string | null} fileRaw - 文件名。
+ * @param {(sessionId: string) => string | undefined} workingDirectory - 会话工作目录。
+ * @returns {void}
+ */
+function serveResultImage(res, method, sessionIdRaw, fileRaw, workingDirectory) {
+  const sessionId = validSessionId(sessionIdRaw)
+  if (sessionId === undefined) return sendJson(res, 400, { ok: false, code: 'bad_request', error: '缺少 sessionId' })
+  if (typeof fileRaw !== 'string' || !RESULT_FILE_PATTERN.test(fileRaw)) {
+    return sendJson(res, 400, { ok: false, code: 'bad_request', error: 'file 不合法' })
+  }
+  let recordMime
+  for (const record of readSessionRecords(sessionId)) {
+    for (const image of record.images) if (image.file === fileRaw) recordMime = image.mimeType
+  }
+  if (recordMime === undefined) return sendJson(res, 404, { ok: false, code: 'not_found', error: '图片不存在' })
+  const ext = fileRaw.includes('.') ? fileRaw.slice(fileRaw.lastIndexOf('.') + 1).toLowerCase() : ''
+  const mimeType = IMAGE_MIME_BY_EXT[ext]
+  if (mimeType === undefined || mimeType !== recordMime) {
+    return sendJson(res, 404, { ok: false, code: 'not_found', error: '图片不存在' })
+  }
+  const dir = workingDirectory(sessionId)
+  if (dir === undefined) return sendJson(res, 404, { ok: false, code: 'not_found', error: '图片不存在' })
+  const notFound = () => sendJson(res, 404, { ok: false, code: 'not_found', error: '图片不存在' })
+  try {
+    const resolvedDir = resolve(dir)
+    const target = resolve(resolvedDir, fileRaw)
+    if (dirname(target) !== resolvedDir) return notFound()
+    const realDir = realpathSync(resolvedDir)
+    const realTarget = realpathSync(target)
+    const prefix = realDir.endsWith(sep) ? realDir : `${realDir}${sep}`
+    if (!realTarget.toLowerCase().startsWith(prefix.toLowerCase())) return notFound()
+    const stat = statSync(realTarget)
+    if (!stat.isFile()) return notFound()
+    if (stat.size > MAX_RESULT_IMAGE_BYTES) {
+      return sendJson(res, 413, { ok: false, code: 'too_large', error: '图片过大' })
+    }
+    const buffer = readFileSync(realTarget)
+    res.statusCode = 200
+    res.setHeader('content-type', mimeType)
+    res.setHeader('content-length', String(buffer.length))
+    res.setHeader('cache-control', 'no-store')
+    res.setHeader('x-content-type-options', 'nosniff')
+    res.setHeader('content-disposition', `inline; filename="${fileRaw}"`)
+    if (method === 'HEAD') return res.end()
+    return res.end(buffer)
+  } catch {
+    return notFound()
+  }
 }

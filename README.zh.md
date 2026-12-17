@@ -2,7 +2,7 @@
 
 [English](README.md) | **中文**
 
-把模型接口返回的图片直接显示在 DeepSeek Harness 聊天里——图片落成工作区文件，并在当轮 assistant 消息中内联渲染。
+把模型接口返回的图片直接显示在 DeepSeek Harness 聊天里——图片落成工作区文件，并在当轮 assistant 消息中内联渲染。0.3.0 起还提供右侧栏「生图小会话」：从 DSH 模型目录选模型、附图片、在一个独立的小会话里连续多轮改图。
 
 ## 为什么需要它
 
@@ -24,7 +24,7 @@ DSH 的 Gemini 适配器（`@earendil-works/pi-ai`）只映射 `part.text` 与 `
 
 ## 安装
 
-要求：DSH `>=0.2.0-rc.1 <0.3.0-0 || >=0.2.2-0 <0.3.0-0`，Node `^22.19.0 || >=24.0.0`。
+要求：DSH `>=0.2.2-0 <0.3.0-0`，Node `^22.19.0 || >=24.0.0`。
 
 ```bash
 # 从 npm 安装
@@ -34,10 +34,29 @@ dsh plugin --profile web add dsh-gemini-image
 dsh plugin --profile web add github:<user>/<repo>
 
 # 从 npm pack 产出的本地 tarball 安装
-dsh plugin --profile web add ./dsh-gemini-image-0.2.0.tgz
+dsh plugin --profile web add ./dsh-gemini-image-0.3.0.tgz
 ```
 
 `--profile` 换成你实际运行的 profile（示例用 `web`）。**安装或更新后必须重启 DSH**：宿主侧是启动时静态装载的，运行中的进程会一直用旧代码，直到重启。
+
+## 生图小会话（右侧栏，v0.3.0）
+
+输入区 dock 的 **生图** pill 打开一个右侧栏标签页（tab 类型 `dsh-gemini-image`）。标签页是一个独立的小会话，专注生图；**不会往主对话插任何内容**。`sidebarRight` / `sidebarRightTabs` 服务不存在时，pill 与 tab 静默跳过，插件其余功能照常。
+
+- **模型**：来自当前会话的 DSH 模型目录（`modelDirectories.directoryFor(sessionId)`），模型声明了推理等级时一并列出；小会话自己保存选择状态（浏览器 localStorage，不改当前会话模型，刷新后恢复）。模型目录没有输出模态字段，宿主 `/generate-config` 按 provider 给出 `imageCapable`（`api === 'google-generative-ai'` 且声明了 `apiKeyEnv`）与 `hasKey`（凭据可解析），只返回 `id` / `displayName` / `models` 与这两个布尔值，不含端点或密钥；下拉据此标注「可生图 / 可生图（缺凭据）/ 非生图」并默认优先选中可生图且已有凭据的模型（id/name 含 image、nano-banana、banana、imagen 的靠前）。手选非生图模型时发送前本地提示（`sideNoImageModel`）；宿主仍只允许 `api` 为 `google-generative-ai` 的 provider（自定义 `baseURL` 可用），否则返回 `400 unsupported_provider`。
+- **图片数量/大小**：客户端不设人为张数或字节上限（见 `docs/PLAN-0.3.0.md` §2/§3.2）；只保留服务端 `POST /generations` 的 **64MB 请求体硬上限**（协议边界，超出返回 `413 body_too_large`）。base64 会让图片膨胀约 4/3，请据此估算批量大小。
+- **结果图复用**：每张生成结果下都有「用作输入」按钮，点击后加入下一轮输入（同一结果图重复点击只加入一次）；发送时客户端经 `GET /result-image` 读回字节并内联发送。
+- **错误显示**：界面按错误码显示本地化文案（中/英），服务端 `error` 文本仅作为悬停 `title` 的诊断信息。
+- **端点与凭据**：插件不另存。宿主从 loader 的 `llm-pi-ai` 条目读 provider 配置（DSH 0.2.2-rc.5 用 `loader.entries()`，找不到时回退 `loader.store['llm-pi-ai']`），用 `ctx.credentials.resolve(...)` 解析 `apiKeyEnv`，以 `x-goog-api-key` 发给上游；密钥不回传页面、日志脱敏。
+- **会话图片（全历史）**：点「会话图片 N」展开候选面板，合并**当前聊天窗口**与**完整会话日志**里的用户图片附件（宿主 `GET /session-images` 读 `session.v4.jsonl.zstd` / `session.jsonl.zstd`，分帧 zstd 解压，取用户消息 image 块的附件引用，按 `attachmentId` 去重；只返回附件引用，不含图片字节）。点击候选图片加入/移出本轮输入；也可添加本地文件（选择器、拖拽、粘贴），只接受 JPEG/PNG/WebP。所选图片与指令作为本轮 user 消息一起发送；不重放历史轮（Gemini 生图模型要求历史里的 `thoughtSignature` 原样保留，记录里不存），消息流保留在记录里用于展示。
+- **悬停大图与去名称**：已选图片 chip 与「会话图片」候选都不再显示图片文件名——有预览只显示缩略图，没有预览时用通用文字「图片」/「Image」。鼠标悬停（或键盘聚焦）候选缩略图时，在面板上方弹出大图预览（最大 240px 高、`object-fit: contain`，移开/失焦消失）。
+- **界面（仿原生）**：侧栏按 DSH 原生设计 token（`--dsw-alias-*` / `--dsw-specific-*`）重做，自动适配浅色/深色主题与原生字号、圆角、间距、焦点样式。
+- **输出**：生成图片沿用原来的 `land` 路径落盘（`gen-<时间戳>-<序号>.<ext>`，不覆盖，只写工作目录）并在小会话里显示；记录只存文件名引用。
+- **记录**：`$DSH_HOME/plugin-data/dsh-gemini-image/generations/<sha256(sessionId)>.json`，原子写，每会话最多 50 条，指令/文本截断到 4000 字符。
+- **取消**：生成中发送按钮变为「取消」；点击调用 `DELETE /generations/{id}?sessionId=…`，宿主中止上游请求并落一条 `cancelled` 记录（已输入内容与已选图片保留）。
+- **刷新后自动重开**：生图 tab 处于激活状态时刷新页面，插件会自动重新选中该 tab；上次已关闭则不打开，点输入区 dock 的 **生图** pill 即可。
+- **路由**（前缀 `/plugins/dsh-gemini-image`，逐请求经鉴权、同源围栏与 JSON 要求）：生图相关：`POST /generations`、`GET /generations?sessionId=…`、`GET /generations/{id}?sessionId=…`、`DELETE /generations/{id}?sessionId=…`（对进行中的生成执行中止，否则删除记录）、`GET /session-images?sessionId=…`（只返回日志中的用户图片附件引用）、`GET/HEAD /result-image?sessionId=…&file=…`（仅限记录引用、位于会话工作目录内、扩展名与 MIME 一致的文件）、`GET /generate-config`；设置页规则配置沿用 `GET/POST /providers`。
+- **安全边界**：宿主凭据不落盘——插件不存密钥，宿主从 `llm-pi-ai` 配置读 `apiKeyEnv` 后经 `ctx.credentials.resolve(...)` 在内存解析，只以 `x-goog-api-key` 发给上游，不回传页面、日志脱敏。所有路由先经 `connection.requestRejection`（鉴权服务缺失时 `503 auth_unavailable`，fail-closed；拒绝时按其状态码返回，默认 403）再过同源围栏（`Sec-Fetch-Site` 仅 `same-origin`/`none`；`Origin` 必须等于 `Host`），非 GET/HEAD 要求 `content-type: application/json`（415）。请求体上限：`providers` 1MB、`generations` 64MB（超出 `413 body_too_large`）；上游超时 180 秒、响应上限 96MB、拒绝跟随重定向（`redirect_blocked`）。生成记录只存文件名引用与截断文本（4000 字符），不存图片字节或凭据；`result-image` 以 realpath 校验文件位于会话工作目录内且扩展名与 MIME 一致；`session-images` 只返回附件引用。
 
 ## 配置
 
@@ -74,11 +93,20 @@ dsh plugin --profile web add ./dsh-gemini-image-0.2.0.tgz
 - **拿不到会话工作区**：不写文件。插件刻意拒绝退回到进程 cwd，避免污染。
 - **不重复引用**：只比对已落盘的文件名，且只回看模型正文末尾 8192 字符；那里已经写出该文件名时，不再追加引用。
 - **纯路径内置规则**：`openai-chat` 与 `anthropic` 会匹配任何主机上的该路径（包括上一条提到的官方端点）。若觉得太宽，可在设置里删除该内置规则，再加一条带 host 的自定义规则。
+- **生图小会话跨轮无状态**：每次发送只带本轮图片与指令；更早的轮次留作展示，不重放（Gemini 生图模型要求历史里的 `thoughtSignature` 原样保留，记录不存）。
+- **会话图片全历史依赖会话日志**：读 `session.v4.jsonl.zstd` / `session.jsonl.zstd`（分帧 zstd）；日志缺失、格式不同或解压失败时，候选面板只包含当前聊天窗口里能拿到的图片。
+- **预览降级**：缺少 `uiConversation.imageUrl` 或图片预览加载失败时，候选与已选 chip 用通用文字「图片」/「Image」占位（仍可勾选/移除），不显示文件名。
+- **没有输出模态筛选**：模型目录不标注哪些模型能出图；宿主只允许 `google-generative-ai` provider，其他模型发送时失败。
+- **记录保留**：每会话最多 50 条（超出丢最旧），指令/文本截断到 4000 字符；删除记录不会删掉工作区里的图片。
+- **记录写入为单进程**：同一会话的生成在进程内串行；两个进程同时写会以后写者为准。
 - **诊断**：设 `DSH_GEMINI_IMAGE_DEBUG=1`（或在 `index.js` 同级放一个 `.debug` 文件）后日志写入 `~/.dsh/logs/dsh-gemini-image.log`；2 MB 轮转且只保留上一份 `.1`（轮转失败静默跳过），URL 里的 `key` / `token` / `api_key` 参数会脱敏。
 
 ## 文档
 
-- [docs/FIX-PLAN.md](docs/FIX-PLAN.md) — 实现与修复记录，含评审发现（中文）。
+- [docs/RELEASE-0.3.0.md](docs/RELEASE-0.3.0.md) — 0.3.0 发布说明：新功能、修复项、兼容范围与安全边界（中文）。
+- [docs/PLAN-0.3.0.md](docs/PLAN-0.3.0.md) — v0.3.0 计划与实现记录（中文）。
+- [docs/UI-SPEC-v0.3.1.md](docs/UI-SPEC-v0.3.1.md) — 侧栏界面规格与原生对齐差异表（中文）。
+- [docs/FIX-0.2.2-ref-undefined.md](docs/FIX-0.2.2-ref-undefined.md) — 0.2.2 设置卡「新建规则」变空白的修复说明（中文）。
 - [docs/LICENSE-DECISION.md](docs/LICENSE-DECISION.md) — 为什么选 MIT（中文）。
 
 `docs/` 不在 npm tarball 里（在 `files` 白名单之外），请在仓库中阅读。
