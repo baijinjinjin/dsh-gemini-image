@@ -722,30 +722,37 @@ function installSettingsApi(ctx, config, deps) {
     const id = typeof raw.id === 'string' ? raw.id.trim() : ''
     if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,40}$/.test(id)) return { ok: false, error: `id 不合法：${id || '(空)'}` }
     const when = raw.when !== null && typeof raw.when === 'object' ? raw.when : {}
-    const host = Array.isArray(when.host) ? when.host.filter((x) => typeof x === 'string' && x !== '') : undefined
+    const host = Array.isArray(when.host)
+      ? when.host.filter((x) => typeof x === 'string' && x !== '')
+      : []
     const hostSuffix = Array.isArray(when.hostSuffix)
       ? when.hostSuffix.filter((x) => typeof x === 'string' && x !== '')
-      : undefined
+      : []
     const path = typeof when.path === 'string' && when.path !== '' ? when.path : undefined
-    if (host === undefined && hostSuffix === undefined && path === undefined) {
+    if (host.length === 0 && hostSuffix.length === 0 && path === undefined) {
       return { ok: false, error: 'when 至少要有一项：host / hostSuffix / path' }
     }
     const protocol = raw.protocol
     if (!['gemini', 'openai', 'anthropic', 'custom'].includes(protocol)) {
       return { ok: false, error: 'protocol 必须是 gemini / openai / anthropic / custom' }
     }
-    const value = { id, when: { host, hostSuffix, path }, protocol }
+    // 只写入有值的字段：ConfigEditor 会把配置序列化进 YAML 再与提交值深比较，
+    // 值为 undefined 的键会被 YAML 丢弃，导致比较失败并报 overridden。
+    const whenValue = {}
+    if (host.length > 0) whenValue.host = host
+    if (hostSuffix.length > 0) whenValue.hostSuffix = hostSuffix
+    if (path !== undefined) whenValue.path = path
+    const value = { id, when: whenValue, protocol }
     if (protocol === 'custom') {
       const images = Array.isArray(raw.custom?.images) ? raw.custom.images : []
       const rules = []
       for (const rule of images) {
         const dataPath = typeof rule?.dataPath === 'string' ? rule.dataPath.trim() : ''
         if (dataPath === '') return { ok: false, error: `自定义规则 ${id} 缺少 dataPath` }
-        rules.push({
-          dataPath,
-          mimePath: typeof rule.mimePath === 'string' && rule.mimePath !== '' ? rule.mimePath : undefined,
-          encoding: rule.encoding === 'base64' || rule.encoding === 'dataUrl' ? rule.encoding : undefined,
-        })
+        const normalized = { dataPath }
+        if (typeof rule.mimePath === 'string' && rule.mimePath !== '') normalized.mimePath = rule.mimePath
+        if (rule.encoding === 'base64' || rule.encoding === 'dataUrl') normalized.encoding = rule.encoding
+        rules.push(normalized)
       }
       if (rules.length === 0) return { ok: false, error: `自定义规则 ${id} 至少要有一条 images 提取` }
       value.custom = { images: rules }
@@ -785,16 +792,13 @@ function installSettingsApi(ctx, config, deps) {
 
   /**
    * 全量 web API：providers（设置页）、generate-config、generations、generations/{id}、result-image。
-   * 每个请求：requestRejection 鉴权 → 同源围栏 → Content-Type → 路由。
+   * 每个请求：宿主路由层鉴权（auth: 'required'）→ 同源围栏 → Content-Type → 路由。
    * @param {import('node:http').IncomingMessage} req - 请求。
    * @param {import('node:http').ServerResponse} res - 响应。
+   * @param {unknown} [_peer] - 宿主传入的已认证 peer（鉴权由路由层完成）。
    */
-  const handler = async (req, res) => {
+  const handler = async (req, res, _peer) => {
     const method = String(req.method ?? 'GET').toUpperCase()
-    const rejection = authRejection(ctx, req)
-    if (rejection !== undefined) {
-      return sendJson(res, rejection.status, { ok: false, code: rejection.code, error: rejection.error })
-    }
     const fence = fenceRejection(req)
     if (fence !== undefined) {
       return sendJson(res, fence.status, { ok: false, code: 'forbidden', error: fence.error })
@@ -936,6 +940,7 @@ function installSettingsApi(ctx, config, deps) {
         server.register({
           kind: 'prefix',
           path: '/plugins/dsh-gemini-image',
+          auth: 'required',
           handler,
         }),
       'dsh-gemini-image: web api',
@@ -971,34 +976,6 @@ function sendJson(res, status, body) {
   res.setHeader('x-content-type-options', 'nosniff')
   res.setHeader('content-length', String(Buffer.byteLength(text)))
   res.end(text)
-}
-
-/**
- * 每请求鉴权：DSH connection.requestRejection（Host/Origin 围栏 + 已认证 Peer）。
- * 服务不可用时 fail-closed（503）。
- * @param {object} ctx - cordis 上下文。
- * @param {import('node:http').IncomingMessage} req - 请求。
- * @returns {{status: number, code: string, error: string} | undefined} 拒绝信息。
- */
-function authRejection(ctx, req) {
-  let connection
-  try {
-    connection = typeof ctx.get === 'function' ? ctx.get('connection') : undefined
-  } catch {
-    connection = undefined
-  }
-  if (connection === undefined || connection === null || typeof connection.requestRejection !== 'function') {
-    return { status: 503, code: 'auth_unavailable', error: '鉴权服务不可用，拒绝请求' }
-  }
-  let result
-  try {
-    result = connection.requestRejection({ headers: req.headers ?? {} })
-  } catch {
-    return { status: 403, code: 'forbidden', error: 'forbidden' }
-  }
-  if (result === undefined || result === null || result === false) return undefined
-  const status = typeof result === 'number' && result >= 400 && result <= 599 ? result : 403
-  return { status, code: status === 401 ? 'unauthorized' : 'forbidden', error: status === 401 ? 'unauthorized' : 'forbidden' }
 }
 
 /**

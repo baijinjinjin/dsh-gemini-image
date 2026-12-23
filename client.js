@@ -7,9 +7,8 @@
  *     GET  -> { ok, builtin:[{id,when:{host?,hostSuffix?,path?},protocol,disabled?}], custom:[rule], disabled:[id] }
  *     POST <- { providers:[rule], disabled:[id] } -> { ok:true, ... }
  *   （插件的配置形状与主机路由都在 host 侧，客户端只做展示、校验与匹配试算。）
- * - 元素由本文件自实现的 mini `h` 生成（React element 形状），不依赖
- *   宿主 React 的元素工厂；hooks 只能来自宿主 React 调度器，因此保留
- *   require('react') 仅取 useState / useEffect / useCallback / useRef，缺失时降级为惰性实现，
+ * - 元素与 hooks 都来自宿主 React 运行时：`h` 委托 require('react').createElement，
+ *   不伪造 legacy element（React 19 会拒绝）；hooks 缺失时降级为惰性实现，
  *   模块仍可加载、apply 仍会注册槽位。
  * - 样式用 <style> 注入；颜色一律 var(--dsw-alias-*, light-dark(浅, 深))，不使用 asar 里不存在的那套旧颜色 token。
  * - 语言：ctx.locale.getSnapshot().active 读当前语言，getSnapshot().subscribe 订阅变化；
@@ -24,49 +23,21 @@ window.__ModuleLoader__.load({
     'use strict'
 
     // ─────────────────────────────────────────────────────────────
-    // mini h：按 React element 的形状建元素，不借用宿主的元素工厂。
+    // React 19 元素工厂：宿主只接受由同一 React 运行时 createElement 建出的元素。
+    // hooks 与元素工厂都来自宿主 React；缺失时 h 明确报错，不伪造 legacy element。
     // ─────────────────────────────────────────────────────────────
-    const REACT_ELEMENT = Symbol.for('react.element')
-
-    function h(type, config) {
-      const props = {}
-      let key = null
-      let ref = null
-      if (config !== null && config !== undefined) {
-        for (const name in config) {
-          if (!Object.prototype.hasOwnProperty.call(config, name)) continue
-          const value = config[name]
-          if (name === 'key') key = value === undefined || value === null ? null : String(value)
-          else if (name === 'ref') ref = value
-          else props[name] = value
-        }
-      }
-      const extra = arguments.length - 2
-      if (extra === 1) {
-        props.children = arguments[2]
-      } else if (extra > 1) {
-        const children = []
-        for (let index = 2; index < arguments.length; index += 1) children.push(arguments[index])
-        props.children = children
-      }
-      if (type !== null && type !== undefined && type.defaultProps) {
-        const defaults = type.defaultProps
-        for (const name in defaults) {
-          if (props[name] === undefined) props[name] = defaults[name]
-        }
-      }
-      // React 只接受 null / 函数 / createRef 对象作为 ref。调用方显式写了 ref: undefined
-      // （TextInput 未传 inputRef 时就是这样）必须归一成 null，否则渲染时抛
-      // "Expected ref to be a function, a string, an object returned by React.createRef(), or null"，
-      // 整个设置卡片会被卸载成空白。
-      return { $$typeof: REACT_ELEMENT, type, key, ref: ref === undefined ? null : ref, props, _owner: null }
-    }
-
     let reactRuntime = null
     try {
       if (typeof require === 'function') reactRuntime = require('react')
     } catch (error) {
       reactRuntime = null
+    }
+
+    function h(type, config) {
+      if (!reactRuntime || typeof reactRuntime.createElement !== 'function') {
+        throw new Error('dsh-gemini-image: React runtime unavailable')
+      }
+      return reactRuntime.createElement.apply(reactRuntime, arguments)
     }
 
     const useState =
@@ -2490,8 +2461,7 @@ window.__ModuleLoader__.load({
 
     /** 生图请求的图片输入：读会话附件字节（不缓存，不写主对话）。 */
     async function readAttachmentBytes(ctx, sessionId, attachment) {
-      const ui = ctx && typeof ctx.get === 'function' ? ctx.get('uiConversation') : undefined
-      const sessions = ui && ui.sessions
+      const sessions = ctx && typeof ctx.get === 'function' ? ctx.get('sessions') : undefined
       const binding = sessions && typeof sessions.binding === 'function' ? sessions.binding(sessionId) : undefined
       const session = binding && binding.session
       if (!session || typeof session.readAttachment !== 'function') throw new Error('attachment service unavailable')

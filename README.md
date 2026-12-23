@@ -24,20 +24,22 @@ Boundaries: matched requests must have a parseable URL; non-`2xx` responses are 
 
 ## Install
 
-Requirements: DSH `>=0.2.2-0 <0.3.0-0`, Node `^22.19.0 || >=24.0.0`.
+Requirements: DSH `^0.3.0-0` — the entire DSH 0.3.0 line (`0.3.0-alpha.1`, `0.3.0-rc.1` through `-rc.4`, and `0.3.x` stable releases; DSH declares its own Node requirement, e.g. 0.3.0-rc.4 needs Node `^24.22.3 || >=26.13.1`); the plugin manifest's Node range is `^22.19.0 || >=24.0.0`.
 
 ```bash
 # from npm
-dsh plugin --profile web add dsh-gemini-image
+dsh plugin --profile web add dsh-gemini-image@0.3.1
 
 # from a GitHub repository
-dsh plugin --profile web add github:<user>/<repo>
+dsh plugin --profile web add github:baijinjinjin/dsh-gemini-image
 
 # from a local tarball produced by npm pack
-dsh plugin --profile web add ./dsh-gemini-image-0.3.0.tgz
+dsh plugin --profile web add ./dsh-gemini-image-0.3.1.tgz
 ```
 
 Use the profile you actually run (the examples use `web`). **Restart DSH after installing or updating**: the host half is loaded statically at boot, so a running process keeps the old code until it restarts.
+
+`0.3.1` is the compatibility release for the DSH 0.3.0 line (`^0.3.0-0`, including its alpha/rc prereleases) and drops the DSH 0.2.x hosts supported by 0.3.0. Upgrading from 0.3.0 is an in-place reinstall with the same command (after upgrading DSH) followed by a restart; settings and stored generation records do not need migration. If you remain on DSH 0.2.x, stay on `dsh-gemini-image@0.3.0`.
 
 ## Image composer (right sidebar, v0.3.0)
 
@@ -47,7 +49,7 @@ The **生图 / Image** pill in the composer dock opens a right-sidebar tab (tab 
 - **Image limits**: the client imposes no artificial count or byte limit (see `docs/PLAN-0.3.0.md` §2/§3.2); only the server-side **64MB request-body cap** on `POST /generations` remains (protocol boundary; exceeding it returns `413 body_too_large`). Base64 inflates images by about 4/3, so size the batch accordingly.
 - **Reusing results**: every generated image has a "Use as input" action that adds it to the next turn's inputs (picking the same result twice keeps one entry); on send the client reads its bytes back through `GET /result-image` and inlines them.
 - **Errors**: the UI shows localized text for known error codes (zh/en) and keeps the server `error` string only as a hover `title` for diagnosis.
-- **Endpoints / credentials**: never stored by the plugin. The host reads the `llm-pi-ai` entry from the loader (`loader.entries()` on DSH 0.2.2-rc.5, falling back to `loader.store['llm-pi-ai']`) and resolves `apiKeyEnv` with `ctx.credentials.resolve(...)`; the key is sent as `x-goog-api-key`, is never returned to the page and is redacted from logs.
+- **Endpoints / credentials**: never stored by the plugin. The host reads the `llm-pi-ai` entry from the loader (`loader.entries()`, falling back to `loader.store['llm-pi-ai']`) and resolves `apiKeyEnv` with `ctx.credentials.resolve(...)`; the key is sent as `x-goog-api-key`, is never returned to the page and is redacted from logs.
 - **Session images (full history)**: the "Session images N" button opens the candidate panel. It merges user image attachments from the current chat window and from the full session log — the host `GET /session-images` reads `session.v4.jsonl.zstd` / `session.jsonl.zstd` (frame-by-frame zstd), takes the image-block attachment references from `user/message` events, and de-duplicates by `attachmentId`; it returns references only, never image bytes (an absent or unreadable log yields an empty list). Click a candidate to add/remove it for the turn; local files can be added via file picker, drag & drop and paste (JPEG/PNG/WebP only). The selected images and the prompt are sent as one user turn. Earlier turns are not replayed (Gemini image models require each historical `thoughtSignature` verbatim, which the record does not keep); the transcript is kept for display in the record.
 - **Hover preview and no file names**: picked-image chips and session-image candidates no longer show the image file name — with a preview they show only a thumbnail, without one they fall back to the generic text "Image" (`sideImage`). Hovering (or keyboard-focusing) a candidate thumbnail pops a large preview above the panel (max 240px tall, `object-fit: contain`; it disappears on leave/blur).
 - **Native-style UI**: the sidebar is rebuilt on DSH's design tokens (`--dsw-alias-*` / `--dsw-specific-*`), following the native light/dark themes, type scale, radii and focus styles.
@@ -56,7 +58,7 @@ The **生图 / Image** pill in the composer dock opens a right-sidebar tab (tab 
 - **Cancel**: while generating, the send button becomes **Cancel**; it calls `DELETE /generations/{id}?sessionId=…`, the host aborts the upstream request and records a `cancelled` entry (prompt and picked images stay).
 - **Reopen after refresh**: if the composer tab was active before a page refresh, the plugin re-selects it automatically; if it was closed, open it with the **生图 / Image** pill in the composer dock.
 - **Routes** (prefix `/plugins/dsh-gemini-image`; every request passes authentication, the same-origin fence and the JSON requirement): image-composer routes `POST /generations`, `GET /generations?sessionId=…`, `GET /generations/{id}?sessionId=…`, `DELETE /generations/{id}?sessionId=…` (aborts an in-flight generation, otherwise deletes the record), `GET /session-images?sessionId=…` (returns the user-image attachment references found in the session log only), `GET/HEAD /result-image?sessionId=…&file=…` (only files referenced by a record, inside the session working directory, extension matched to MIME), `GET /generate-config`; the settings page keeps using `GET/POST /providers`.
-- **Security boundary**: host credentials never touch disk — the plugin stores no keys; the host reads `apiKeyEnv` from the `llm-pi-ai` config, resolves it in memory via `ctx.credentials.resolve(...)`, and sends it upstream as `x-goog-api-key` only; it is never returned to the page and is redacted from logs. Every route first goes through `connection.requestRejection` (missing auth service → `503 auth_unavailable`, fail-closed; a rejection returns its status, 403 by default) and then the same-origin fence (`Sec-Fetch-Site` only `same-origin`/`none`; `Origin` must equal `Host`); non-GET/HEAD requests must be `content-type: application/json` (415). Body caps: `providers` 1MB, `generations` 64MB (`413 body_too_large`). Upstream: 180 s timeout, 96MB response cap, redirects refused (`redirect_blocked`). Generation records store file references and clipped text (4000 chars) only — no image bytes or credentials; `result-image` realpath-checks that the file is inside the session working directory and matches its MIME to the extension; `session-images` returns attachment references only.
+- **Security boundary**: host credentials never touch disk — the plugin stores no keys; the host reads `apiKeyEnv` from the `llm-pi-ai` config, resolves it in memory via `ctx.credentials.resolve(...)`, and sends it upstream as `x-goog-api-key` only; it is never returned to the page and is redacted from logs. Every route is registered with the host WebRoute `auth: 'required'`, so unauthenticated requests are rejected by the host route layer before the handler runs; the plugin then applies the same-origin fence (`Sec-Fetch-Site` only `same-origin`/`none`; `Origin` must equal `Host`); non-GET/HEAD requests must be `content-type: application/json` (415). Body caps: `providers` 1MB, `generations` 64MB (`413 body_too_large`). Upstream: 180 s timeout, 96MB response cap, redirects refused (`redirect_blocked`). Generation records store file references and clipped text (4000 chars) only — no image bytes or credentials; `result-image` realpath-checks that the file is inside the session working directory and matches its MIME to the extension; `session-images` returns attachment references only.
 
 ## Configuration
 
@@ -103,13 +105,17 @@ Rules are persisted through the profile's config editor (the cordis config layer
 
 ## Documentation
 
-- [docs/RELEASE-0.3.0.md](docs/RELEASE-0.3.0.md) — 0.3.0 release notes: new features, fixes, compatibility and security boundary (Chinese).
-- [docs/PLAN-0.3.0.md](docs/PLAN-0.3.0.md) — v0.3.0 plan and implementation record (Chinese).
-- [docs/UI-SPEC-v0.3.1.md](docs/UI-SPEC-v0.3.1.md) — sidebar UI spec and native-alignment diff table (Chinese).
-- [docs/FIX-0.2.2-ref-undefined.md](docs/FIX-0.2.2-ref-undefined.md) — 0.2.2 fix write-up: settings card blank after "New rule" (Chinese).
-- [docs/LICENSE-DECISION.md](docs/LICENSE-DECISION.md) — why MIT was chosen (Chinese).
+- [docs/RELEASE-0.3.1.md](https://github.com/baijinjinjin/dsh-gemini-image/blob/main/docs/RELEASE-0.3.1.md) — 0.3.1 release notes: DSH 0.3.0 line compatibility, breaking changes, fixes, security boundary, validation and limits (Chinese).
+- [docs/HANDOVER.md](https://github.com/baijinjinjin/dsh-gemini-image/blob/main/docs/HANDOVER.md) — developer handover: architecture, configuration, routes and security, development, release process and troubleshooting (Chinese).
+- [docs/UPGRADE-0.3.0.md](https://github.com/baijinjinjin/dsh-gemini-image/blob/main/docs/UPGRADE-0.3.0.md) — DSH 0.3.0-rc.4 adaptation audit and migration checklist (Chinese; pre-implementation read-only audit).
+- [docs/RELEASE-CHECKLIST.md](https://github.com/baijinjinjin/dsh-gemini-image/blob/main/docs/RELEASE-CHECKLIST.md) — 0.3.1 pre-release checklist and open items (Chinese).
+- [docs/RELEASE-0.3.0.md](https://github.com/baijinjinjin/dsh-gemini-image/blob/main/docs/RELEASE-0.3.0.md) — 0.3.0 historical release notes: right-sidebar image composer, fixes, compatibility and security boundary (Chinese).
+- [docs/PLAN-0.3.0.md](https://github.com/baijinjinjin/dsh-gemini-image/blob/main/docs/PLAN-0.3.0.md) — v0.3.0 plan and implementation record (Chinese).
+- [docs/UI-SPEC-v0.3.1.md](https://github.com/baijinjinjin/dsh-gemini-image/blob/main/docs/UI-SPEC-v0.3.1.md) — sidebar UI spec and native-alignment diff table (spec revision v0.3.1, implemented in 0.3.0; Chinese).
+- [docs/FIX-0.2.2-ref-undefined.md](https://github.com/baijinjinjin/dsh-gemini-image/blob/main/docs/FIX-0.2.2-ref-undefined.md) — 0.2.2 fix write-up: settings card blank after "New rule" (Chinese).
+- [docs/LICENSE-DECISION.md](https://github.com/baijinjinjin/dsh-gemini-image/blob/main/docs/LICENSE-DECISION.md) — why MIT was chosen (Chinese).
 
-`docs/` is not shipped in the npm tarball (it is outside the `files` whitelist); read it in the repository.
+`docs/` is not shipped in the npm tarball (it is outside the `files` whitelist); the links above open the files in the repository.
 
 ## License
 

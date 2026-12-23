@@ -24,20 +24,22 @@ DSH 的 Gemini 适配器（`@earendil-works/pi-ai`）只映射 `part.text` 与 `
 
 ## 安装
 
-要求：DSH `>=0.2.2-0 <0.3.0-0`，Node `^22.19.0 || >=24.0.0`。
+要求：DSH `^0.3.0-0`——覆盖整个 DSH 0.3.0 版本线（`0.3.0-alpha.1`、`0.3.0-rc.1` 至 `-rc.4` 及 `0.3.x` 正式版；Node 要求由 DSH 自身声明，例如 0.3.0-rc.4 要求 `^24.22.3 || >=26.13.1`）；插件清单里的 Node 范围是 `^22.19.0 || >=24.0.0`。
 
 ```bash
 # 从 npm 安装
-dsh plugin --profile web add dsh-gemini-image
+dsh plugin --profile web add dsh-gemini-image@0.3.1
 
 # 从 GitHub 仓库安装
-dsh plugin --profile web add github:<user>/<repo>
+dsh plugin --profile web add github:baijinjinjin/dsh-gemini-image
 
 # 从 npm pack 产出的本地 tarball 安装
-dsh plugin --profile web add ./dsh-gemini-image-0.3.0.tgz
+dsh plugin --profile web add ./dsh-gemini-image-0.3.1.tgz
 ```
 
 `--profile` 换成你实际运行的 profile（示例用 `web`）。**安装或更新后必须重启 DSH**：宿主侧是启动时静态装载的，运行中的进程会一直用旧代码，直到重启。
+
+`0.3.1` 是面向 DSH 0.3.0 版本线（`^0.3.0-0`，含其 alpha/rc 预发布版）的兼容性发布，不再支持 0.3.0 所支持的 DSH 0.2.x 宿主。从 0.3.0 升级：先将 DSH 升级到 0.3.0 版本线中的任一受支持版本，再用同一命令就地重装并重启；配置与已保存的生图记录无需迁移。仍在使用 DSH 0.2.x 时，请留在 `dsh-gemini-image@0.3.0`。
 
 ## 生图小会话（右侧栏，v0.3.0）
 
@@ -47,7 +49,7 @@ dsh plugin --profile web add ./dsh-gemini-image-0.3.0.tgz
 - **图片数量/大小**：客户端不设人为张数或字节上限（见 `docs/PLAN-0.3.0.md` §2/§3.2）；只保留服务端 `POST /generations` 的 **64MB 请求体硬上限**（协议边界，超出返回 `413 body_too_large`）。base64 会让图片膨胀约 4/3，请据此估算批量大小。
 - **结果图复用**：每张生成结果下都有「用作输入」按钮，点击后加入下一轮输入（同一结果图重复点击只加入一次）；发送时客户端经 `GET /result-image` 读回字节并内联发送。
 - **错误显示**：界面按错误码显示本地化文案（中/英），服务端 `error` 文本仅作为悬停 `title` 的诊断信息。
-- **端点与凭据**：插件不另存。宿主从 loader 的 `llm-pi-ai` 条目读 provider 配置（DSH 0.2.2-rc.5 用 `loader.entries()`，找不到时回退 `loader.store['llm-pi-ai']`），用 `ctx.credentials.resolve(...)` 解析 `apiKeyEnv`，以 `x-goog-api-key` 发给上游；密钥不回传页面、日志脱敏。
+- **端点与凭据**：插件不另存。宿主从 loader 的 `llm-pi-ai` 条目读 provider 配置（`loader.entries()`，找不到时回退 `loader.store['llm-pi-ai']`），用 `ctx.credentials.resolve(...)` 解析 `apiKeyEnv`，以 `x-goog-api-key` 发给上游；密钥不回传页面、日志脱敏。
 - **会话图片（全历史）**：点「会话图片 N」展开候选面板，合并**当前聊天窗口**与**完整会话日志**里的用户图片附件（宿主 `GET /session-images` 读 `session.v4.jsonl.zstd` / `session.jsonl.zstd`，分帧 zstd 解压，取用户消息 image 块的附件引用，按 `attachmentId` 去重；只返回附件引用，不含图片字节）。点击候选图片加入/移出本轮输入；也可添加本地文件（选择器、拖拽、粘贴），只接受 JPEG/PNG/WebP。所选图片与指令作为本轮 user 消息一起发送；不重放历史轮（Gemini 生图模型要求历史里的 `thoughtSignature` 原样保留，记录里不存），消息流保留在记录里用于展示。
 - **悬停大图与去名称**：已选图片 chip 与「会话图片」候选都不再显示图片文件名——有预览只显示缩略图，没有预览时用通用文字「图片」/「Image」。鼠标悬停（或键盘聚焦）候选缩略图时，在面板上方弹出大图预览（最大 240px 高、`object-fit: contain`，移开/失焦消失）。
 - **界面（仿原生）**：侧栏按 DSH 原生设计 token（`--dsw-alias-*` / `--dsw-specific-*`）重做，自动适配浅色/深色主题与原生字号、圆角、间距、焦点样式。
@@ -56,7 +58,7 @@ dsh plugin --profile web add ./dsh-gemini-image-0.3.0.tgz
 - **取消**：生成中发送按钮变为「取消」；点击调用 `DELETE /generations/{id}?sessionId=…`，宿主中止上游请求并落一条 `cancelled` 记录（已输入内容与已选图片保留）。
 - **刷新后自动重开**：生图 tab 处于激活状态时刷新页面，插件会自动重新选中该 tab；上次已关闭则不打开，点输入区 dock 的 **生图** pill 即可。
 - **路由**（前缀 `/plugins/dsh-gemini-image`，逐请求经鉴权、同源围栏与 JSON 要求）：生图相关：`POST /generations`、`GET /generations?sessionId=…`、`GET /generations/{id}?sessionId=…`、`DELETE /generations/{id}?sessionId=…`（对进行中的生成执行中止，否则删除记录）、`GET /session-images?sessionId=…`（只返回日志中的用户图片附件引用）、`GET/HEAD /result-image?sessionId=…&file=…`（仅限记录引用、位于会话工作目录内、扩展名与 MIME 一致的文件）、`GET /generate-config`；设置页规则配置沿用 `GET/POST /providers`。
-- **安全边界**：宿主凭据不落盘——插件不存密钥，宿主从 `llm-pi-ai` 配置读 `apiKeyEnv` 后经 `ctx.credentials.resolve(...)` 在内存解析，只以 `x-goog-api-key` 发给上游，不回传页面、日志脱敏。所有路由先经 `connection.requestRejection`（鉴权服务缺失时 `503 auth_unavailable`，fail-closed；拒绝时按其状态码返回，默认 403）再过同源围栏（`Sec-Fetch-Site` 仅 `same-origin`/`none`；`Origin` 必须等于 `Host`），非 GET/HEAD 要求 `content-type: application/json`（415）。请求体上限：`providers` 1MB、`generations` 64MB（超出 `413 body_too_large`）；上游超时 180 秒、响应上限 96MB、拒绝跟随重定向（`redirect_blocked`）。生成记录只存文件名引用与截断文本（4000 字符），不存图片字节或凭据；`result-image` 以 realpath 校验文件位于会话工作目录内且扩展名与 MIME 一致；`session-images` 只返回附件引用。
+- **安全边界**：宿主凭据不落盘——插件不存密钥，宿主从 `llm-pi-ai` 配置读 `apiKeyEnv` 后经 `ctx.credentials.resolve(...)` 在内存解析，只以 `x-goog-api-key` 发给上游，不回传页面、日志脱敏。所有路由以宿主 WebRoute 的 `auth: 'required'` 注册，未认证请求由宿主路由层在进入 handler 前拒绝；插件随后校验同源围栏（`Sec-Fetch-Site` 仅 `same-origin`/`none`；`Origin` 必须等于 `Host`），非 GET/HEAD 要求 `content-type: application/json`（415）。请求体上限：`providers` 1MB、`generations` 64MB（超出 `413 body_too_large`）；上游超时 180 秒、响应上限 96MB、拒绝跟随重定向（`redirect_blocked`）。生成记录只存文件名引用与截断文本（4000 字符），不存图片字节或凭据；`result-image` 以 realpath 校验文件位于会话工作目录内且扩展名与 MIME 一致；`session-images` 只返回附件引用。
 
 ## 配置
 
@@ -103,13 +105,17 @@ dsh plugin --profile web add ./dsh-gemini-image-0.3.0.tgz
 
 ## 文档
 
-- [docs/RELEASE-0.3.0.md](docs/RELEASE-0.3.0.md) — 0.3.0 发布说明：新功能、修复项、兼容范围与安全边界（中文）。
-- [docs/PLAN-0.3.0.md](docs/PLAN-0.3.0.md) — v0.3.0 计划与实现记录（中文）。
-- [docs/UI-SPEC-v0.3.1.md](docs/UI-SPEC-v0.3.1.md) — 侧栏界面规格与原生对齐差异表（中文）。
-- [docs/FIX-0.2.2-ref-undefined.md](docs/FIX-0.2.2-ref-undefined.md) — 0.2.2 设置卡「新建规则」变空白的修复说明（中文）。
-- [docs/LICENSE-DECISION.md](docs/LICENSE-DECISION.md) — 为什么选 MIT（中文）。
+- [docs/RELEASE-0.3.1.md](https://github.com/baijinjinjin/dsh-gemini-image/blob/main/docs/RELEASE-0.3.1.md) — 0.3.1 发布说明：DSH 0.3.0 版本线适配、兼容性变化、修复、安全边界、验证与限制（中文）。
+- [docs/HANDOVER.md](https://github.com/baijinjinjin/dsh-gemini-image/blob/main/docs/HANDOVER.md) — 交接文档：架构、配置、路由与安全、开发调试、发布流程与排查（中文）。
+- [docs/UPGRADE-0.3.0.md](https://github.com/baijinjinjin/dsh-gemini-image/blob/main/docs/UPGRADE-0.3.0.md) — DSH 0.3.0-rc.4 适配审计与迁移清单（中文；适配前只读审计）。
+- [docs/RELEASE-CHECKLIST.md](https://github.com/baijinjinjin/dsh-gemini-image/blob/main/docs/RELEASE-CHECKLIST.md) — 0.3.1 发布前核对清单与待办（中文）。
+- [docs/RELEASE-0.3.0.md](https://github.com/baijinjinjin/dsh-gemini-image/blob/main/docs/RELEASE-0.3.0.md) — 0.3.0 历史发布说明：右侧栏生图小会话、修复项、兼容范围与安全边界（中文）。
+- [docs/PLAN-0.3.0.md](https://github.com/baijinjinjin/dsh-gemini-image/blob/main/docs/PLAN-0.3.0.md) — v0.3.0 计划与实现记录（中文）。
+- [docs/UI-SPEC-v0.3.1.md](https://github.com/baijinjinjin/dsh-gemini-image/blob/main/docs/UI-SPEC-v0.3.1.md) — 侧栏界面规格与原生对齐差异表（规格修订号 v0.3.1，已在 0.3.0 实现；中文）。
+- [docs/FIX-0.2.2-ref-undefined.md](https://github.com/baijinjinjin/dsh-gemini-image/blob/main/docs/FIX-0.2.2-ref-undefined.md) — 0.2.2 设置卡「新建规则」变空白的修复说明（中文）。
+- [docs/LICENSE-DECISION.md](https://github.com/baijinjinjin/dsh-gemini-image/blob/main/docs/LICENSE-DECISION.md) — 为什么选 MIT（中文）。
 
-`docs/` 不在 npm tarball 里（在 `files` 白名单之外），请在仓库中阅读。
+`docs/` 不在 npm tarball 里（在 `files` 白名单之外）；以上链接指向 GitHub 仓库，也可在仓库中阅读。
 
 ## 许可证
 

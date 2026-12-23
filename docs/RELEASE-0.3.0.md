@@ -1,8 +1,10 @@
 # dsh-gemini-image 0.3.0 发布说明
 
+> **历史发布说明（0.3.0，2026-12-17）**：本文的兼容范围（DSH `>=0.2.2-0 <0.3.0-0`）与 `connection.requestRejection` 鉴权方式只适用于 0.3.0。0.3.1 已适配并声明支持 DSH `^0.3.0-0`（整个 0.3.0 版本线），鉴权改由宿主 WebRoute `auth: 'required'` 完成；当前版本见 [RELEASE-0.3.1.md](RELEASE-0.3.1.md)。
+
 - 发布日期：2026-12-17
 - 上一版本：0.2.2
-- 包名：`dsh-gemini-image`（DSH 插件 id `gemini-image`，界面名「图片直显」/ Inline Images）
+- 包名：`dsh-gemini-image`（DSH 插件 id `dsh-gemini-image`，设置页区块 id `gemini-image`，界面名「图片直显」/ Inline Images）
 
 0.3.0 的主要变化是新增右侧栏「生图」小会话（一个自包含的生图聊天面板，复用 DSH 的模型目录与宿主凭据），并按 DSH 原生设计系统重做了侧栏界面。原有的聊天图片直显、规则配置与图片落盘行为保持不变。
 

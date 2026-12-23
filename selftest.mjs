@@ -5,9 +5,11 @@
  * 使用真实的 DSH 服务形状：`sessions` 是 SessionStore（`get(id).header.cwd`），
  * `llm/stream` 是 waterfall（next() 返回上游 chunk 流）。
  */
-import { mkdtemp, readFile, readdir, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, readdir, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { isDeepStrictEqual } from 'node:util'
+import { zstdCompressSync } from 'node:zlib'
 
 const work = await mkdtemp(join(tmpdir(), 'genimg-'))
 
@@ -456,15 +458,18 @@ ok('含路径字符的 sessionId 被哈希成安全文件名', !records.recordFi
 
 // 25) Web API：鉴权 / 同源 / body 上限 / 拒绝重定向 / 生成 → 记录 → result-image / 穿越拒绝
 const services = {}
-const api = { handler: undefined, cleanups: [] }
+const api = { handler: undefined, route: undefined, disposed: false, cleanups: [] }
 const apiCtx = {
   inject(deps, callback) {
     if (Array.isArray(deps) && deps.includes('webServer')) {
       callback({
         webServer: {
           register(spec) {
+            api.route = spec
             api.handler = spec.handler
-            return () => {}
+            return () => {
+              api.disposed = true
+            }
           },
         },
         effect(fn) {
@@ -507,7 +512,6 @@ services.loader = {
   },
 }
 services.credentials = { resolve: async (ref) => (ref === 'GEMINI_API_KEY' ? 'test-key' : undefined) }
-services.connection = { requestRejection: () => undefined }
 
 const mkReq = (method, url, options = {}) => {
   const headers = Object.assign({ host: '127.0.0.1:58114' }, options.headers ?? {})
@@ -572,15 +576,22 @@ const genBody = (extra = {}) =>
     extra,
   )
 
-services.connection.requestRejection = () => 403
-ok('鉴权拒绝 → 403', (await callApi('GET', `${API}/generations?sessionId=sess1`)).status === 403)
-services.connection.requestRejection = () => {
-  throw new Error('boom')
-}
-ok('鉴权异常 fail-closed → 403', (await callApi('GET', `${API}/generations?sessionId=sess1`)).status === 403)
-services.connection = undefined
-ok('鉴权服务缺失 → 503', (await callApi('GET', `${API}/generations?sessionId=sess1`)).status === 503)
-services.connection = { requestRejection: () => undefined }
+ok(
+  'Web 路由声明 auth:"required"（鉴权由宿主路由层承担）',
+  api.route?.kind === 'prefix' &&
+    api.route?.path === API &&
+    api.route?.auth === 'required' &&
+    typeof api.route?.handler === 'function',
+  JSON.stringify({ kind: api.route?.kind, path: api.route?.path, auth: api.route?.auth }),
+)
+ok(
+  '没有 connection 服务时同源 GET 仍可用（不再 503 auth_unavailable）',
+  (await callApi('GET', `${API}/generations?sessionId=sess1`)).status === 200,
+)
+ok(
+  '无 connection 服务时同源 generate-config 正常返回',
+  (await callApi('GET', `${API}/generate-config`)).status === 200,
+)
 ok(
   'Sec-Fetch-Site cross-site → 403',
   (await callApi('GET', `${API}/generations?sessionId=sess1`, { headers: { 'sec-fetch-site': 'cross-site' } })).status === 403,
@@ -597,6 +608,30 @@ ok(
     })
   ).status === 200,
 )
+ok(
+  'Sec-Fetch-Site: none 允许',
+  (
+    await callApi('GET', `${API}/generations?sessionId=sess1`, {
+      headers: { 'sec-fetch-site': 'none' },
+    })
+  ).status === 200,
+)
+ok(
+  '畸形 Origin → 403',
+  (
+    await callApi('GET', `${API}/generations?sessionId=sess1`, {
+      headers: { origin: 'http://[bad' },
+    })
+  ).status === 403,
+)
+services.credentials = { resolve: async (ref) => (ref === 'GEMINI_API_KEY' ? { value: 'wrapped-key' } : undefined) }
+const wrappedKeyConfig = await callApi('GET', `${API}/generate-config`)
+ok(
+  'credentials.resolve 返回 {value} 时识别为有凭据',
+  wrappedKeyConfig.status === 200 &&
+    wrappedKeyConfig.json?.providers?.some((provider) => provider.id === 'geminiapi' && provider.hasKey === true),
+)
+services.credentials = { resolve: async (ref) => (ref === 'GEMINI_API_KEY' ? 'test-key' : undefined) }
 ok(
   'providers 超大 body → 413',
   (
@@ -655,11 +690,11 @@ ok(
   (await callApi('GET', `${API}/generations/${encodeURIComponent(createdRecord.id)}?sessionId=sess1`)).status === 404,
 )
 for (const fn of api.cleanups) if (typeof fn === 'function') fn()
+ok('卸载时调用 Web 路由 disposer', api.disposed === true)
 
 // 26) 拒绝重定向：上游 302 → 502 redirect_blocked（独立模块实例 + 独立 fetch）
 const api2 = { handler: undefined, cleanups: [] }
 const services2 = {
-  connection: { requestRejection: () => undefined },
   credentials: { resolve: async () => 'test-key' },
   loader: {
     store: {
@@ -725,7 +760,6 @@ globalThis.fetch = savedFetch
 //     F3：DELETE /generations/{id} 真正中止进行中的上游请求
 const api3 = { handler: undefined, cleanups: [] }
 const services3 = {
-  connection: { requestRejection: () => undefined },
   credentials: { resolve: async (ref) => (ref === 'GEMINI_API_KEY' ? 'test-key' : undefined) },
   loader: {
     entries: () => [
@@ -841,6 +875,125 @@ ok('F3：结束后 DELETE 走普通删除', deleteAgain.status === 200 && delete
 for (const fn of api3.cleanups) if (typeof fn === 'function') fn()
 globalThis.fetch = savedFetch3
 
+// 28) H-7：设置页保存经 configEditor.edit 写入当前插件 entry；缺 entry 时报错且不写入
+{
+  const entry = { id: 'dsh-gemini-image' }
+  let editCalls = 0
+  let editedEntry
+  let savedConfig
+  const previousFiber = apiCtx.fiber
+  apiCtx.fiber = { entry }
+  services.configEditor = {
+    async edit(target, updater) {
+      editCalls += 1
+      editedEntry = target
+      savedConfig = updater({ providers: [{ id: 'old' }], disabled: [] })
+    },
+  }
+  const saved = await callApi('POST', `${API}/providers`, {
+    headers: JSON_HEADERS,
+    body: JSON.stringify({ providers: [customRule], disabled: ['gemini'] }),
+  })
+  ok(
+    'H-7：POST /providers 经 configEditor.edit 写入当前 entry',
+    saved.status === 200 &&
+      saved.json?.ok === true &&
+      editCalls === 1 &&
+      editedEntry === entry &&
+      savedConfig?.providers?.length === 1 &&
+      savedConfig.providers[0].id === 'custom-gw' &&
+      savedConfig.disabled?.includes('gemini'),
+    `${saved.status} ${saved.body.toString('utf8').slice(0, 160)}`,
+  )
+  ok(
+    'H-7：保存的配置无 undefined 字段，JSON/YAML 往返后深比较相等',
+    isDeepStrictEqual(JSON.parse(JSON.stringify(savedConfig)), savedConfig),
+    JSON.stringify(savedConfig),
+  )
+  const emptyWhen = await callApi('POST', `${API}/providers`, {
+    headers: JSON_HEADERS,
+    body: JSON.stringify({
+      providers: [{ id: 'empty-when', when: { host: [], hostSuffix: [] }, protocol: 'openai' }],
+      disabled: [],
+    }),
+  })
+  ok(
+    'H-7：when 的空数组字段不会伪造有效匹配条件 → 400 且不调用 edit',
+    emptyWhen.status === 400 && editCalls === 1,
+    `${emptyWhen.status} ${emptyWhen.body.toString('utf8').slice(0, 160)}`,
+  )
+  apiCtx.fiber = undefined
+  const missingEntry = await callApi('POST', `${API}/providers`, {
+    headers: JSON_HEADERS,
+    body: JSON.stringify({ providers: [customRule], disabled: ['gemini'] }),
+  })
+  ok(
+    'H-7：缺少 fiber.entry 时保存 → 400 且不调用 edit',
+    missingEntry.status === 400 && editCalls === 1 && typeof missingEntry.json?.error === 'string',
+    `${missingEntry.status} ${missingEntry.body.toString('utf8').slice(0, 160)}`,
+  )
+  apiCtx.fiber = previousFiber
+  delete services.configEditor
+}
+
+// 29) H-10：v4 会话日志（session.v4.jsonl.zstd）解析用户图片附件；分帧 zstd 逐帧解压
+{
+  const logRoot = join(work, 'dsh-home', 'sessions', 'ws-v4')
+  const userImage = (attachmentId, extra = {}) => ({
+    type: 'user/message',
+    data: { content: [{ type: 'image', attachment: { attachmentId, mediaType: 'image/png', ...extra } }] },
+  })
+  await mkdir(join(logRoot, 'v4-plain'), { recursive: true })
+  await writeFile(
+    join(logRoot, 'v4-plain', 'session.v4.jsonl.zstd'),
+    zstdCompressSync(
+      Buffer.from(
+        [
+          JSON.stringify({
+            type: 'user/message',
+            data: {
+              content: [
+                { type: 'text', text: '看这两张' },
+                { type: 'image', attachment: { attachmentId: 'att-v4-a', mediaType: 'image/png' } },
+                { type: 'image', attachment: { attachmentId: 'att-v4-a', mediaType: 'image/png' } },
+                { type: 'image', attachment: { attachmentId: 'att-v4-b', mediaType: 'image/jpeg' } },
+                { type: 'image' },
+              ],
+            },
+          }),
+          JSON.stringify({
+            type: 'assistant/message',
+            data: { content: [{ type: 'image', attachment: { attachmentId: 'att-assistant' } }] },
+          }),
+          JSON.stringify(userImage('att-v4-b', { mediaType: 'image/jpeg' })),
+        ].join('\n') + '\n',
+      ),
+    ),
+  )
+  const plainImages = await callApi('GET', `${API}/session-images?sessionId=v4-plain`)
+  const plainIds = plainImages.json?.images?.map((item) => item.attachmentId)
+  ok(
+    'H-10：v4 会话日志解析用户图片附件（过滤/去重/保序）',
+    plainImages.status === 200 && JSON.stringify(plainIds) === '["att-v4-a","att-v4-b"]',
+    `${plainImages.status} ${JSON.stringify(plainIds)}`,
+  )
+  await mkdir(join(logRoot, 'v4-frames'), { recursive: true })
+  await writeFile(
+    join(logRoot, 'v4-frames', 'session.v4.jsonl.zstd'),
+    Buffer.concat([
+      zstdCompressSync(Buffer.from(JSON.stringify(userImage('att-frame-a')) + '\n')),
+      zstdCompressSync(Buffer.from(JSON.stringify(userImage('att-frame-b')) + '\n')),
+    ]),
+  )
+  const frameImages = await callApi('GET', `${API}/session-images?sessionId=v4-frames`)
+  const frameIds = frameImages.json?.images?.map((item) => item.attachmentId)
+  ok(
+    'H-10：分帧 zstd 会话日志逐帧解压',
+    frameImages.status === 200 && JSON.stringify(frameIds) === '["att-frame-a","att-frame-b"]',
+    `${frameImages.status} ${JSON.stringify(frameIds)}`,
+  )
+}
+
 
 // 13) 卸载后还原
 cleanups.forEach((fn) => fn())
@@ -930,6 +1083,306 @@ ok('多次 apply 后仍能还原', globalThis.fetch === originalFetch)
   const mapped = new Set([...mapBlock.matchAll(/([a-z0-9_]+):\s*'side/g)].map((m) => m[1]))
   const missing = [...serverCodes].filter((code) => !mapped.has(code))
   ok('v0.3.0：服务端全部错误码在客户端有本地化映射', missing.length === 0, missing.join(','))
+
+  // DSH 0.3.0 版本线适配：兼容声明、路由鉴权、React 19 元素工厂、公共 sessions.binding
+  const pkg = JSON.parse(await readFile(new URL('./package.json', import.meta.url), 'utf8'))
+  ok('0.3.0 版本线：engines.dsh 接受整个 0.3.0 预发布与 0.3.x（^0.3.0-0）', pkg.engines?.dsh === '^0.3.0-0')
+  ok(
+    '0.3.0 版本线：peerDependencies.@deepseek-ai/dsh 与 engines.dsh 一致',
+    pkg.peerDependencies?.['@deepseek-ai/dsh'] === pkg.engines?.dsh,
+  )
+  ok(
+    'H-5：index.js 路由声明 auth:"required" 且无旧 connection.requestRejection 残留',
+    /kind:\s*'prefix'[\s\S]{0,160}?path:\s*'\/plugins\/dsh-gemini-image'[\s\S]{0,120}?auth:\s*'required'/.test(idxText) &&
+      !/connection\.requestRejection|authRejection|auth_unavailable/.test(idxText),
+  )
+  ok(
+    'C-2：client.js 不再伪造 legacy React element / 不使用已废弃 React API',
+    !/Symbol\.for\(['"]react\.element['"]\)|defaultProps|\$\$typeof|ReactDOM|findDOMNode|propTypes|forwardRef|createContext/.test(
+      clientText,
+    ),
+  )
+  ok(
+    'C-2：client.js 通过宿主 React createElement 建元素',
+    /require\(['"]react['"]\)/.test(clientText) &&
+      clientText.includes('reactRuntime.createElement.apply(reactRuntime, arguments)'),
+  )
+  ok(
+    'C-10：附件读取改用公共 sessions.binding（不再借 uiConversation.sessions）',
+    clientText.includes("ctx.get('sessions')") &&
+      clientText.includes('sessions.binding(sessionId)') &&
+      !clientText.includes('ui.sessions'),
+  )
+  ok(
+    'C-8/C-9/C-11/C-12：保留 useChat、modelDirectories、locale 与共享样式接口',
+    clientText.includes('props.useChat') &&
+      clientText.includes("ctx.get('modelDirectories')") &&
+      clientText.includes('function readLocaleTag(') &&
+      clientText.includes('function acquireSharedSheet()'),
+  )
+
+  const previousWindow = globalThis.window
+  let definition
+  const reactCalls = []
+  const fakeReact = {
+    createElement(type, props, ...children) {
+      reactCalls.push({ type, props, children })
+      return { __fakeReactElement: true, type, props, children }
+    },
+    useState(initial) {
+      return [typeof initial === 'function' ? initial() : initial, () => {}]
+    },
+    useEffect() {},
+    useCallback(fn) {
+      return fn
+    },
+    useRef(value) {
+      return { current: value }
+    },
+  }
+  globalThis.window = {
+    __ModuleLoader__: {
+      load(def) {
+        definition = def
+      },
+    },
+    localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+  }
+  try {
+    await import('./client.js?selftest=react19-client')
+    const client = definition?.factory?.((name) => {
+      if (name === 'react') return fakeReact
+      throw new Error(`unexpected require: ${name}`)
+    })
+    ok(
+      'C-1/C-4：client 模块注册 dsh-gemini-image 且 inject 为 [slots, locale]',
+      definition?.id === 'dsh-gemini-image' &&
+        typeof definition?.factory === 'function' &&
+        JSON.stringify(client?.inject) === '["slots","locale"]',
+    )
+    const clientRegistrations = []
+    const tabsRegistered = []
+    const clientCleanups = []
+    const locale = {
+      getSnapshot() {
+        return { active: 'zh', subscribe() {} }
+      },
+      register() {
+        return () => {}
+      },
+    }
+    const clientCtx = {
+      locale,
+      effect(fn) {
+        const cleanup = fn()
+        if (typeof cleanup === 'function') clientCleanups.push(cleanup)
+      },
+      slots: {
+        inject(_name, register) {
+          const result = register()
+          if (result && typeof result.next === 'function') {
+            let step = result.next()
+            while (!step.done) step = result.next()
+          }
+          return result
+        },
+        register(spec, component) {
+          clientRegistrations.push({ spec, component })
+          return () => {}
+        },
+      },
+      get(name) {
+        if (name === 'sidebarRightTabs') {
+          return {
+            register(spec) {
+              tabsRegistered.push(spec)
+              return () => {}
+            },
+          }
+        }
+        if (name === 'sidebarRight') return { openTab: () => Promise.resolve() }
+        return undefined
+      },
+    }
+    try {
+      client.apply(clientCtx)
+      const settingsEntry = clientRegistrations.find((entry) => entry.spec?.name === 'settings.section')
+      const settingsElement =
+        typeof settingsEntry?.component === 'function' ? settingsEntry.component({ demo: true }) : undefined
+      const settingsLabel = typeof settingsEntry?.spec?.label === 'function' ? settingsEntry.spec.label() : ''
+      ok(
+        'C-5：settings.section 注册形状保持，h 委托宿主 React createElement',
+        settingsEntry?.spec?.id === 'gemini-image' &&
+          settingsEntry?.spec?.order === 40 &&
+          settingsEntry?.spec?.locale === 'settings.geminiImage' &&
+          typeof settingsLabel === 'string' &&
+          settingsLabel.length > 0 &&
+          reactCalls.length === 1 &&
+          settingsElement?.__fakeReactElement === true &&
+          typeof reactCalls[0].type === 'function' &&
+          reactCalls[0].props?.locale === locale,
+      )
+      const tab = tabsRegistered.find((spec) => spec?.id === 'dsh-gemini-image')
+      const tabSlot = clientRegistrations.find((entry) => entry.spec?.name === 'sidebar.right.pane.tab')
+      const dock = clientRegistrations.find((entry) => entry.spec?.name === 'conversation.composer.dock')
+      ok(
+        'C-6/C-7：sidebarRightTabs、sidebar.right.pane.tab、composer dock 注册形状保持',
+        tab?.kind === 'dsh-gemini-image' &&
+          tab?.priority === 'extension' &&
+          typeof tab?.title === 'function' &&
+          typeof tab.title() === 'string' &&
+          tabSlot?.spec?.key === 'dsh-gemini-image' &&
+          dock?.spec?.id === 'dsh-gemini-image-pill' &&
+          dock?.spec?.order === 99,
+      )
+    } finally {
+      for (const cleanup of clientCleanups) {
+        try {
+          cleanup()
+        } catch {
+          /* 忽略 */
+        }
+      }
+    }
+
+    // 负向断言：React runtime 缺 createElement 时 h 明确抛错，不伪造 legacy element。
+    definition = undefined
+    await import('./client.js?selftest=react19-no-create')
+    const noCreateClient = definition?.factory?.((name) => {
+      if (name === 'react') {
+        return {
+          useState: fakeReact.useState,
+          useEffect() {},
+          useCallback: fakeReact.useCallback,
+          useRef: fakeReact.useRef,
+        }
+      }
+      throw new Error(`unexpected require: ${name}`)
+    })
+    let noCreateSection
+    const noCreateCleanups = []
+    const noCreateCtx = {
+      locale,
+      effect(fn) {
+        const cleanup = fn()
+        if (typeof cleanup === 'function') noCreateCleanups.push(cleanup)
+      },
+      slots: {
+        inject(_name, register) {
+          const result = register()
+          if (result && typeof result.next === 'function') {
+            let step = result.next()
+            while (!step.done) step = result.next()
+          }
+          return result
+        },
+        register(spec, component) {
+          if (spec?.name === 'settings.section') noCreateSection = component
+          return () => {}
+        },
+      },
+      get(name) {
+        if (name === 'sidebarRightTabs') return { register: () => () => {} }
+        if (name === 'sidebarRight') return { openTab: () => undefined }
+        return undefined
+      },
+    }
+    let noCreateError
+    try {
+      noCreateClient.apply(noCreateCtx)
+      noCreateSection({})
+    } catch (error) {
+      noCreateError = error
+    } finally {
+      for (const cleanup of noCreateCleanups) {
+        try {
+          cleanup()
+        } catch {
+          /* 忽略 */
+        }
+      }
+    }
+    ok(
+      'C-2：React runtime 缺 createElement 时 Section 明确抛错',
+      noCreateError instanceof Error && noCreateError.message === 'dsh-gemini-image: React runtime unavailable',
+      noCreateError instanceof Error ? noCreateError.message : String(noCreateError),
+    )
+  } finally {
+    if (previousWindow === undefined) delete globalThis.window
+    else globalThis.window = previousWindow
+  }
+
+  // 负向断言：附件读取缺 sessions / 缺 binding / res.ok=false 时抛出明确错误。
+  const readAttachmentStart = clientText.indexOf('async function readAttachmentBytes(')
+  let readAttachmentEnd = -1
+  let braceDepth = 0
+  let sawBrace = false
+  for (let i = readAttachmentStart; readAttachmentStart >= 0 && i < clientText.length; i += 1) {
+    const ch = clientText[i]
+    if (ch === '{') {
+      braceDepth += 1
+      sawBrace = true
+    } else if (ch === '}') {
+      braceDepth -= 1
+      if (sawBrace && braceDepth === 0) {
+        readAttachmentEnd = i + 1
+        break
+      }
+    }
+  }
+  let readAttachmentFunction
+  if (readAttachmentStart >= 0 && readAttachmentEnd > readAttachmentStart) {
+    readAttachmentFunction = new Function(
+      'normalizeImageMime',
+      'bytesToBase64',
+      `return (${clientText.slice(readAttachmentStart, readAttachmentEnd)})`,
+    )(
+      (mimeType) => mimeType,
+      (bytes) => Buffer.from(bytes).toString('base64'),
+    )
+  }
+  const rejectsWithMessage = async (fn, message) => {
+    try {
+      await fn()
+      return false
+    } catch (error) {
+      return error instanceof Error && error.message === message
+    }
+  }
+  const missingSessionsCtx = { get: () => undefined }
+  const missingBindingCtx = { get: () => ({}) }
+  const failedReadCtx = {
+    get: () => ({
+      binding: () => ({
+        session: {
+          readAttachment: async () => ({
+            ok: false,
+            value: { attachment: { mediaType: 'image/png' }, data: new Uint8Array([1]) },
+          }),
+        },
+      }),
+    }),
+  }
+  ok(
+    'C-10：缺 sessions/binding 时 readAttachmentBytes 明确抛错',
+    typeof readAttachmentFunction === 'function' &&
+      (await rejectsWithMessage(
+        () => readAttachmentFunction(missingSessionsCtx, 'sess-neg', {}),
+        'attachment service unavailable',
+      )) &&
+      (await rejectsWithMessage(
+        () => readAttachmentFunction(missingBindingCtx, 'sess-neg', {}),
+        'attachment service unavailable',
+      )),
+  )
+  ok(
+    'C-10：res.ok=false 时 readAttachmentBytes 明确抛错',
+    typeof readAttachmentFunction === 'function' &&
+      (await rejectsWithMessage(
+        () => readAttachmentFunction(failedReadCtx, 'sess-neg', {}),
+        'attachment read failed',
+      )),
+  )
 }
 
 console.log(`\n${failed === 0 ? '全部通过' : `${failed} 项失败`}；临时目录 ${work}`)

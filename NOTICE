@@ -15,7 +15,7 @@ Runtime requirements (NOT included in this package, therefore not covered by
 this NOTICE):
 
   * Node.js built-in modules (node:*) — provided by the host runtime.
-  * @deepseek-ai/dsh >=0.2.0-rc.1 <0.3.0-0 — declared as a peer dependency
+  * @deepseek-ai/dsh ^0.3.0-0 — declared as a peer dependency
     and provided by the host application, not redistributed here.
 
 If you later bundle any third-party code into this package, add its
