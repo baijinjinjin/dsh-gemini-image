@@ -1,7 +1,7 @@
 # dsh-gemini-image 交接文档
 
 - 更新日期：2026-12-24
-- 当前版本：**0.3.1**（2026-12-21 发布准备，2026-12-22 更新，2026-12-24 最终验收通过并签收；`package.json` 的 `version` 与 `dsh.version` 已同步为 0.3.1。npm `latest` 与 GitHub tag 仍为已发布的 0.3.0，0.3.1 仍未提交、未打 tag、未推送、未发布）
+- 当前版本：**0.3.1**（2026-12-21 发布准备，2026-12-22 更新，2026-12-24 最终验收通过并签收；`package.json` 的 `version` 与 `dsh.version` 已同步为 0.3.1。**2026-12-24 01:47:28 +0800 已发布**：npm `latest = 0.3.1`（最终状态），发布账号 `baijinjinjin`；GitHub `main` 发布提交 `d2e97477cb0c30fd810673f33fed8900f7f6930f`（`d2e9747`），tag `v0.3.1` 已推送并指向该提交，[GitHub Release](https://github.com/baijinjinjin/dsh-gemini-image/releases/tag/v0.3.1) 已创建；发布后文档状态回填为后续独立提交）
 - 仓库：<https://github.com/baijinjinjin/dsh-gemini-image>
 - npm：<https://www.npmjs.com/package/dsh-gemini-image>
 - 插件 id：`dsh-gemini-image`；界面名：**图片直显** / Inline Images
@@ -16,15 +16,15 @@
 
 | 项 | 状态 |
 | --- | --- |
-| npm | `dsh-gemini-image@0.3.0` 已发布，`dist-tags.latest = 0.3.0`，tarball 可达；本工作树 `0.3.1` 最终验收通过，仍未提交、未发布（待用户授权发布） |
-| GitHub | `main` = `d2b24ff`，annotated tag `v0.3.0` 已推送；0.3.1 的提交与 tag `v0.3.1` 尚未创建 |
+| npm | `dsh-gemini-image@0.3.1` **已发布**，`dist-tags.latest = 0.3.1`（最终状态）；发布时间北京时间 2026-12-24 01:47:28 +0800（registry `2026-12-23T17:47:28.008Z`），发布账号 `baijinjinjin`；tarball 下载 83987 B、13 个文件、unpackedSize 297654，shasum `97fe9d12985487430141bfcd86be50a821f9c41e`，integrity `sha512-E5gt2PismySXriTfAtAvXw4H7YMFrpFWY5bNULaoHP8n/2OoXQaAHLx4KTfJrjhwIv8mMW+sPELxQfm2VHTewQ==`；核对 `engines.dsh`/peer `^0.3.0-0`、`engines.node` `^22.19.0 || >=24.0.0`，无 `dependencies`/`scripts` 字段 |
+| GitHub | `main` 发布提交 `d2e97477cb0c30fd810673f33fed8900f7f6930f`（短 `d2e9747`，提交时间 2026-12-24T01:36:26+08:00，subject `release: v0.3.1 for DSH 0.3.0 line`）已推送 `origin main`；注释 tag `v0.3.1` 已创建并推送，指向该提交（不回写、不改指向）；[GitHub Release v0.3.1](https://github.com/baijinjinjin/dsh-gemini-image/releases/tag/v0.3.1) 已创建，非草稿、非预发布。**发布后文档状态回填是后续独立提交**，不包含在发布提交内 |
 | 插件市场 | 收录 PR https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/pull/22649 已合并；版本由市场 cron（UTC 02:23 = 北京 10:23）自动从 npm 抓取，无需再提 PR；条目文案仍是 0.2.x 收录时的旧描述（未含 0.3.0 生图侧栏），本地镜像 `docs/awesome-dsh-plugin/...yml` 不改 |
 | 本机安装 | `~/.dsh/plugins/dsh-gemini-image`，通过 profile `desktop` 的 `package.json` 依赖 `link:` 安装、并在 `dsh.profile.bundles` 中登记 |
 | 测试 | `node selftest.mjs` **116 PASS / 0 FAIL**（2026-12-24 最终验收复跑；2026-12-22 工作树；0.3.0-rc.4 适配后 114 项，规则保存修复新增 2 项 H-7 回归断言；版本范围放宽后把断言标签/期望改为 `^0.3.0-0`）；离线 11 条检查全部 exit 0，`npm pack` 13 个文件 83987 B |
 | 真实验收 | **2026-12-24 最终验收通过并已签收**（V-R1–V-R8，判定、限定与证据见 `docs/RELEASE-CHECKLIST.md` §3）：正式 desktop 于 2026-12-23 23:54:37 +0800 重启为 pid 2728，监听 62375/8326，旧 49797 已关闭；已登录正式 UI 真实侧栏生图成功，记录 `gen-my0dgrcd-bd213c`（status ok、provider google、model gemini-3.1-flash-lite-image、durationMs 5591、JPEG 240290 B、sha256 `271be9cf…`），`~/.dsh/plugin-data` 新增记录文件 `fe19f285….json`，「用作输入」出现输入 chip 移除按钮；证据目录 `.tmp/final-acceptance-20261224`（未跟踪、勿入库） |
-| 当前工作树 | 含 0.3.1 的 DSH 0.3.0 版本线（`^0.3.0-0`）适配与发布准备：`client.js`、`index.js`、`selftest.mjs`、`package.json`、`README*.md`、`NOTICE` 等已修改，未提交。未跟踪：`.tmp/` 草稿、本文件 `docs/HANDOVER.md`、`docs/UPGRADE-0.3.0.md`、`docs/RELEASE-0.3.1.md`；均**不在 npm 包内**。最终验收已通过签收（见 `docs/RELEASE-CHECKLIST.md`）；0.3.1 仍未提交/推送/发布。`.tmp/` 未忽略、约 793 MB 含敏感文件，发布时禁止 `git add -A` |
+| 当前工作树 | 0.3.1 的 DSH 0.3.0 版本线（`^0.3.0-0`）适配已随发布提交 `d2e9747` 发布（npm `latest = 0.3.1`）。本文件 `docs/HANDOVER.md`、`docs/RELEASE-0.3.1.md`、`docs/RELEASE-CHECKLIST.md` 的发布后状态回填是**后续独立文档提交**；`docs/` 均**不在 npm 包内**。最终验收已通过签收（见 `docs/RELEASE-CHECKLIST.md`）。`.tmp/` 未跟踪、未忽略，约 793 MB 含敏感文件；禁止 `git add -A`，后续文档提交只显式暂存目标文档 |
 
-> **2026-12-24 最终验收（通过并签收）**：离线 11 条 exit 0，selftest 116 PASS / 0 FAIL，npm pack 13 文件 83987 B。判定与限定：V-R3 通过（实现审计 + 离线断言；正式已登录会话的跨源请求未单独重放，同源真实写请求成功，不表述为正式跨源 403 实测）；V-R6 正式已测模型为 Nano Banana 2 Lite，Nano Banana 2（`google/gemini-3.1-flash-image`，`gen-mxzuxwlf-360c77`，189964 B，1408x768）为之前隔离实测；V-R8 通过，若上游发 `[DONE]` 真实 SDK 会报 `Unexpected token 'D'` 且不消费后续帧——已知非阻塞兼容边界，非本轮真实 Gemini 路径，未改源码；V-R4 设置页复用同工作树隔离全量 CRUD 证据，V-R5 为正式侧栏 UIA 渲染，V-R7 历史面板正式显示会话图片 2。0.3.1 仍未提交、未 tag、未推送、未发布（npm latest 0.3.0）；`.tmp/` 为未跟踪草稿（约 793 MB，含敏感文件，禁止 `git add -A`）。详见 `docs/RELEASE-CHECKLIST.md`。
+> **2026-12-24 最终验收（通过并签收）**：离线 11 条 exit 0，selftest 116 PASS / 0 FAIL，npm pack 13 文件 83987 B。判定与限定：V-R3 通过（实现审计 + 离线断言；正式已登录会话的跨源请求未单独重放，同源真实写请求成功，不表述为正式跨源 403 实测）；V-R6 正式已测模型为 Nano Banana 2 Lite，Nano Banana 2（`google/gemini-3.1-flash-image`，`gen-mxzuxwlf-360c77`，189964 B，1408x768）为之前隔离实测；V-R8 通过，若上游发 `[DONE]` 真实 SDK 会报 `Unexpected token 'D'` 且不消费后续帧——已知非阻塞兼容边界，非本轮真实 Gemini 路径，未改源码；V-R4 设置页复用同工作树隔离全量 CRUD 证据，V-R5 为正式侧栏 UIA 渲染，V-R7 历史面板正式显示会话图片 2。0.3.1 已于北京时间 2026-12-24 01:47:28 +0800 发布（npm `latest = 0.3.1`；GitHub `main` 发布提交 `d2e9747`、tag `v0.3.1`、GitHub Release 已创建）；发布后文档状态回填为后续独立提交；`.tmp/` 为未跟踪草稿（约 793 MB，含敏感文件，禁止 `git add -A`）。详见 `docs/RELEASE-CHECKLIST.md`。
 
 > 修改宿主代码后**必须重启 DSH**（插件为静态装载）；改客户端界面后刷新浏览器页面（Ctrl+R）。HMR 不重载本插件。
 
@@ -42,7 +42,7 @@
 ```
 
 - `engines.dsh` 与 `peerDependencies` 统一为 `^0.3.0-0`（2026-12-22 从 `^0.3.0-rc.4` 放宽；等价 `>=0.3.0-0 <0.4.0-0`，覆盖 `0.3.0-alpha.1`、`0.3.0-rc.1`–`-rc.4`、`0.3.0` 及 `0.3.x` 正式版，拒绝 DSH 0.2.x 与 0.4.x）：本工作树使用 DSH 0.3.0 版本线的 WebRoute `auth: 'required'`（rc.4 已移除 `connection.requestRejection`）与宿主 React 运行时（React 19，禁止 legacy element 伪造）；旧的 `>=0.2.2-0 <0.3.0-0` 不再适用。0.3.0-alpha.1 与 rc.4 均做过隔离宿主实测；rc.1–rc.3 未各自独立起宿主。
-- 版本策略（2026-12-21 发布准备，2026-12-22 放宽范围）：`package.json` 的 `version` 与 `dsh.version` 同步为 **0.3.1**；npm 上已发布的 0.3.0 仍只支持旧宿主（`>=0.2.2-0 <0.3.0-0`），在 0.3.1 实际发布前用户拿不到本适配。当前未提交、未打 tag、未发布。
+- 版本策略（2026-12-21 发布准备，2026-12-22 放宽范围）：`package.json` 的 `version` 与 `dsh.version` 同步为 **0.3.1**；npm 上 0.3.0 仍只支持旧宿主（`>=0.2.2-0 <0.3.0-0`），0.3.1 是面向新宿主版本线的适配，已于北京时间 2026-12-24 01:47:28 +0800 发布（npm `latest = 0.3.1`，发布提交 `d2e9747`、tag `v0.3.1`），供 DSH 0.3.0 版本线用户安装。
 - 升级/适配核对：先按 `dsh-doc` 的 upgrading 指南逐版本核对，再按本插件实际用到的接口面回归；真实宿主验收矩阵见 `docs/RELEASE-CHECKLIST.md` §3 与 `docs/UPGRADE-0.3.0.md` §5.2，禁止用离线 selftest 代替真实宿主验证。
 
 ### 2.2 本机路径（参考）
@@ -245,7 +245,7 @@ selftest 不联网、不碰 DSH：mock `ctx`（`inject(['sessions'])` 返回 `se
 
 ### 6.3 真实环境验证（无桌面时可用的办法）
 
-前提：用与桌面端一致的 **DSH 0.3.0 版本线 CLI**（本机桌面端为 0.3.0-rc.4，`D:/DSH/DSHharness/resources/app.asar/dsh/node_modules/@deepseek-ai/dsh/lib/bin.js`；不要用 `D:/Node/node_global/dsh.cmd` 的旧版 0.1.1-rc.2，旧版缺少 `sessions`/`sidebarRight` 等新接口）。本次 0.3.1 适配已完成离线自测（116 PASS）、0.3.0-rc.4 隔离宿主实测与 0.3.0-alpha.1 隔离冒烟；正式桌面宿主端到端（加载、鉴权、客户端渲染）尚未签收，发布前必须完成（待办见 `docs/RELEASE-CHECKLIST.md` §3）。
+前提：用与桌面端一致的 **DSH 0.3.0 版本线 CLI**（本机桌面端为 0.3.0-rc.4，`D:/DSH/DSHharness/resources/app.asar/dsh/node_modules/@deepseek-ai/dsh/lib/bin.js`；不要用 `D:/Node/node_global/dsh.cmd` 的旧版 0.1.1-rc.2，旧版缺少 `sessions`/`sidebarRight` 等新接口）。本次 0.3.1 适配已完成离线自测（116 PASS）、0.3.0-rc.4 隔离宿主实测与 0.3.0-alpha.1 隔离冒烟；正式桌面宿主端到端（加载、鉴权、客户端渲染）已于 2026-12-24 最终验收通过并签收（见 `docs/RELEASE-CHECKLIST.md` §3）；0.3.1 已发布。
 
 ```bash
 # 临时 home（不碰真实 profile）：C:/Users/Administrator/.dsh-t7
@@ -268,7 +268,7 @@ ELECTRON_RUN_AS_NODE=1 DSH_HOME=C:/Users/Administrator/.dsh-t7 \
 
 ---
 
-## 7. 发布流程（保留 0.3.0 的做法；0.3.1 按 `docs/RELEASE-CHECKLIST.md` 执行）
+## 7. 发布流程（保留 0.3.0 的做法；0.3.1 已按 `docs/RELEASE-CHECKLIST.md` 发布）
 
 1. **改版本**：`package.json` 的 `version`、`dsh.version` 同步（本版 0.3.1），`engines.dsh` 与 peerDependencies 同步；README 双语里的版本范围同步。
 2. **发布说明**：新增 `docs/RELEASE-x.y.z.md`（兼容范围、功能、修复、安全边界、安装升级、验证、已知限制、文档索引），同步 README 中英文。
@@ -288,7 +288,7 @@ ELECTRON_RUN_AS_NODE=1 DSH_HOME=C:/Users/Administrator/.dsh-t7 \
    - 409 `Cannot publish over previously staged version` 表示 npm 暂存/审核；等几分钟再查。
    - **不要**在命令/文档/聊天里写 token；用户提供的一次性令牌用完建议用户到 npm 后台删除。
 6. **市场**：awesome-dsh-plugin 收录已完成（PR #22649 merged）。市场版本由 `build-site.yml` cron `23 2 * * *` UTC（北京 10:23）从 npm 抓取；也能在 market 仓库 Actions → *Build site from README* → Run workflow 填 `target_repo=baijinjinjin/dsh-gemini-image` 立刻刷新（需有 market 仓库写权限；不要往自己仓库复制任何东西）。
-7. **发布后状态**：发布成功后把 `docs/RELEASE-0.3.1.md` 顶部与本文 §1 的状态更新为已发布，补充实际 commit / tag / 发布时间，再单独提交并推送 `main`；不改写 `v0.3.1` tag 指向的提交。**未发布时不要改**。
+7. **发布后状态（0.3.1 已执行）**：发布成功后将 `docs/RELEASE-0.3.1.md` 顶部、本文 §1 与 `docs/RELEASE-CHECKLIST.md` 的状态更新为已发布，补充实际 commit / tag / 发布时间与核验结果，再单独提交并推送 `main`；不改写 `v0.3.1` tag 指向的提交。0.3.1 的文档状态回填即按此作为**发布后的独立文档提交**完成（不包含在发布提交 `d2e9747` 内）。
 
 ---
 
@@ -300,9 +300,9 @@ ELECTRON_RUN_AS_NODE=1 DSH_HOME=C:/Users/Administrator/.dsh-t7 \
 | 0.2.1 | 多协议（gemini/vertex/openai-chat/anthropic/custom）、设置页规则编辑器（v1/v2）、自测扩充、B1–B3 安全修复、npm 首发 | tag `v0.2.1` |
 | 0.2.2 | 对照 DSH 0.2.2-rc.5 源码自查修复：`apply(ctx, config)`（去 `ctx.config`）、dataUrl 大小写、request-headers 判定、README/docs 与 selftest 32 项；`docs/AUDIT-0.2.2.md` 等 | tag `v0.2.2` |
 | 0.3.0 | 右侧栏「生图」小会话（多轮、模型目录复用、凭据复用、会话图片全历史、悬停大图、去名称、仿原生 UI）、F1–F4/O1/R1–R5 修复；`lib/generate.js`、`lib/records.js` 新增；selftest 93 项 | `d2b24ff` / tag `v0.3.0` |
-| 0.3.1 | DSH 0.3.0 版本线兼容性发布：`engines.dsh`/peer 改 `^0.3.0-0`（2026-12-22 从 `^0.3.0-rc.4` 放宽）、WebRoute `auth: 'required'`、React 19 `createElement`、公开 `sessions.binding`；修复规则保存 400；不新增功能；selftest 116 项 | 2026-12-24 最终验收通过并签收；待用户授权提交 / tag `v0.3.1` / push / publish |
+| 0.3.1 | DSH 0.3.0 版本线兼容性发布：`engines.dsh`/peer 改 `^0.3.0-0`（2026-12-22 从 `^0.3.0-rc.4` 放宽）、WebRoute `auth: 'required'`、React 19 `createElement`、公开 `sessions.binding`；修复规则保存 400；不新增功能；selftest 116 项 | 发布提交 `d2e97477cb0c30fd810673f33fed8900f7f6930f`（短 `d2e9747`）/ tag `v0.3.1`；npm `latest = 0.3.1`（北京时间 2026-12-24 01:47:28 +0800）；2026-12-24 最终验收通过并签收；发布后文档状态为后续独立提交 |
 
-> **0.3.1 发布准备（2026-12-21；2026-12-22 更新）**：适配 DSH 0.3.0 版本线——`engines.dsh`/`peerDependencies` 为 `^0.3.0-0`（覆盖 alpha.1、rc.1–rc.4、0.3.x；原基于 0.3.0-rc.4 适配后放宽）、路由改用宿主 WebRoute `auth: 'required'`、客户端改用宿主 React `createElement` 与公开 `sessions.binding`；修复规则保存 400；selftest 116 项；详见 `docs/UPGRADE-0.3.0.md`、`docs/RELEASE-0.3.1.md` 与 `docs/RELEASE-CHECKLIST.md`。2026-12-24 最终验收通过并签收（正式 desktop 重启后 pid 2728，正式已登录 UI 真实侧栏生图成功）；当前仍未提交/tag/push/publish，下一步只剩用户授权后的提交 / tag / push / publish 与发布后核对。
+> **0.3.1 发布准备（2026-12-21；2026-12-22 更新）**：适配 DSH 0.3.0 版本线——`engines.dsh`/`peerDependencies` 为 `^0.3.0-0`（覆盖 alpha.1、rc.1–rc.4、0.3.x；原基于 0.3.0-rc.4 适配后放宽）、路由改用宿主 WebRoute `auth: 'required'`、客户端改用宿主 React `createElement` 与公开 `sessions.binding`；修复规则保存 400；selftest 116 项；详见 `docs/UPGRADE-0.3.0.md`、`docs/RELEASE-0.3.1.md` 与 `docs/RELEASE-CHECKLIST.md`。2026-12-24 最终验收通过并签收（正式 desktop 重启后 pid 2728，正式已登录 UI 真实侧栏生图成功）；0.3.1 已完成 commit/tag/push/publish：发布提交 `d2e9747`、注释 tag `v0.3.1` 已推送，GitHub Release 已创建；npm `latest = 0.3.1`（北京时间 2026-12-24 01:47:28 +0800）；发布后文档状态回填为后续独立提交。
 
 git 历史要点：`347e237`（修 settings 卡 `ref` undefined → null 才能挂载规则编辑器）、`1a17388`（BP2 阈值 + fetch wrapper 加固）、`e5161a7`（审计文档）、`92ff765`（仓库元数据）、`87297b8`/`f50ad40`（文档/路径清理）、`71d347a`（删 FIX-PLAN.md）。
 
@@ -317,7 +317,7 @@ git 历史要点：`347e237`（修 settings 卡 `ref` undefined → null 才能�
 - **记录保留**：每会话最多 50 条（丢最旧），文本截断 4000 字符；删除记录不删工作区图片；记录写入单进程串行（多进程后写者为准）。
 - **上限**：请求体 64MB（`413 body_too_large`）、上游响应 96MB、超时 180 秒、上游重定向被拒绝；生成图片不自动清理。
 - **被动直显的 SSE 分支**在 64MB 处截断（`MAX_BYTES`）；JSON 分支超过 64MB 不解析/不改写（直接原样返回）。
-- **DSH 0.3.0 版本线宿主**：本机 0.3.0-rc.4 上完成了隔离宿主实测（规则 CRUD/中英文、侧栏、附件/历史、干净 tarball 安装与保存）；0.3.0-alpha.1 隔离宿主完成加载/API/客户端资源冒烟；正式桌面端（V-R1–V-R8）于 2026-12-24 最终验收通过并签收（正式 desktop 重启后 pid 2728，正式已登录 UI 真实侧栏生图成功；限定见 `docs/RELEASE-CHECKLIST.md` §3）；本适配 0.3.1 尚未提交、未推送、未发布。
+- **DSH 0.3.0 版本线宿主**：本机 0.3.0-rc.4 上完成了隔离宿主实测（规则 CRUD/中英文、侧栏、附件/历史、干净 tarball 安装与保存）；0.3.0-alpha.1 隔离宿主完成加载/API/客户端资源冒烟；正式桌面端（V-R1–V-R8）于 2026-12-24 最终验收通过并签收（正式 desktop 重启后 pid 2728，正式已登录 UI 真实侧栏生图成功；限定见 `docs/RELEASE-CHECKLIST.md` §3）；本适配 0.3.1 已发布（npm `latest = 0.3.1`，北京时间 2026-12-24 01:47:28 +0800；发布提交 `d2e9747`、tag `v0.3.1`）。
 - **已知非阻塞兼容边界（V-R8）**：若上游发 OpenAI 式 `[DONE]`，真实 Gemini SDK 适配器报 `Unexpected token 'D'` 且不消费后续帧；真实 Gemini 流尾帧为原生 JSON 带 `finishReason`，不走该路径，未改源码。
 - 历史记录：`docs/AUDIT-0.2.2.md`、`docs/DOC-AUDIT.md`、`docs/VERIFY-0.2.2.md`、`docs/VERIFY-ROUND2.md`、`docs/FIX-0.2.2-ref-undefined.md` 等保留为对应版本的过程文档；当前发布状态以 `docs/RELEASE-0.3.1.md` 与 `docs/RELEASE-CHECKLIST.md` 为准。
 
@@ -345,8 +345,8 @@ git 历史要点：`347e237`（修 settings 卡 `ref` undefined → null 才能�
 | 文件 | 内容 |
 | --- | --- |
 | `README.md` / `README.zh.md` | 功能、安装、配置、路由、限制（用户向） |
-| `docs/RELEASE-0.3.1.md` | **当前** 0.3.1 发布说明（DSH 0.3.0-rc.4 适配、兼容性变化、修复、安全边界、验证与限制） |
-| `docs/RELEASE-CHECKLIST.md` | **当前** 0.3.1 发布前核对、待办与发布命令 |
+| `docs/RELEASE-0.3.1.md` | **当前** 0.3.1 发布说明（已发布；DSH 0.3.0-rc.4 适配、兼容性变化、修复、安全边界、验证、产物与限制） |
+| `docs/RELEASE-CHECKLIST.md` | **当前** 0.3.1 发布门禁、验收矩阵、实际发布记录与发布后指南 |
 | `docs/RELEASE-0.3.0.md` | 0.3.0 历史发布说明（其兼容范围与鉴权方式为 0.3.0 时点） |
 | `docs/PLAN-0.3.0.md` | 0.3.0 设计计划（历史；右侧栏小会话的来龙去脉、spike、评审、问题清单） |
 | `docs/UI-SPEC-v0.3.1.md` | 右侧栏 UI 规格（规格修订号 v0.3.1，**非**插件版本；已在 0.3.0 实现） |
@@ -363,9 +363,9 @@ git 历史要点：`347e237`（修 settings 卡 `ref` undefined → null 才能�
 1. 通读 `README.zh.md`、`docs/RELEASE-0.3.1.md` 与 `docs/RELEASE-CHECKLIST.md`，跑 `node selftest.mjs` 确认基线（116 PASS）。
 2. 确认本机可用的真实 DSH 版本与你的开发方式（§6.3 / §6.4）；记住「真实 profile 不要用来做测试注入」，用 `.dsh-t7` 临时 home。
 3. 改源码前 `wgov edit declare "…"`，改完 `wgov ledger record --id dsh-gemini-image --summary "…"`。
-4. 发布：按 §7 与 `docs/RELEASE-CHECKLIST.md` 走；先完成真实宿主验收与 git 提交/tag/push，再发布 npm；npm token 由用户提供、绝不写入文件；市场版本无需再提 PR（等 cron 或 market Actions 手动 dispatch；改条目文案需另提 awesome PR）。
+4. 发布（0.3.1 已完成）：按 §7 与 `docs/RELEASE-CHECKLIST.md` 执行；先完成真实宿主验收与 git 提交/tag/push，再发布 npm；npm 凭据绝不写入文件（0.3.1 发布账号 `baijinjinjin`）；市场版本无需再提 PR（等 cron 或 market Actions 手动 dispatch；改条目文案需另提 awesome PR）。
 5. 账户/权限：GitHub `baijinjinjin`（SSH key 已配）、npm `baijinjinjin`；仓库成员与权限需向用户确认。
-6. 遗留：`docs/RELEASE-CHECKLIST.md` 是当前状态与发布步骤清单；真实宿主验收（V-R1–V-R8）已于 2026-12-24 最终验收通过并签收，0.3.1 仍尚未 commit/tag/push/publish（下一步只剩用户授权发布与发布后核对）；`.tmp/` 为未跟踪草稿（约 793 MB，含敏感文件，未忽略，发布时禁止 `git add -A`）；V-R3 限定、正式/隔离模型范围与 `[DONE]` 非阻塞边界见清单；0.3.1 后如有新需求（如跨轮重放、更多协议、输出模态标注）先按 `docs/PLAN-0.3.0.md` 的思路写计划。
+6. 遗留：`docs/RELEASE-CHECKLIST.md` 是当前状态与发布记录清单；真实宿主验收（V-R1–V-R8）已于 2026-12-24 最终验收通过并签收，0.3.1 已完成 commit/tag/push 与 npm publish（发布提交 `d2e9747`、tag `v0.3.1`、GitHub Release 已创建；npm `latest = 0.3.1`，发布时间北京时间 2026-12-24 01:47:28 +0800）；发布后文档状态回填为后续独立提交。真正剩余的非阻塞事项：市场 cron 刷新（UTC 02:23 / 北京 10:23，或手动 dispatch）与市场条目旧文案更新（需另提 awesome PR）；观察项为 V-R3 限定（正式跨源请求未单独重放）、正式/隔离模型范围（正式 Nano Banana 2 Lite / 隔离 Nano Banana 2）与 `[DONE]` 非阻塞兼容边界（见清单）。`.tmp/` 为未跟踪草稿（约 793 MB，含敏感文件，未忽略，后续提交禁止 `git add -A`）；0.3.1 后如有新需求（如跨轮重放、更多协议、输出模态标注）先按 `docs/PLAN-0.3.0.md` 的思路写计划。
 
 ---
 

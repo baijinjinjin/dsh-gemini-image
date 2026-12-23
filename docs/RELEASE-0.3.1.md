@@ -1,9 +1,9 @@
 # dsh-gemini-image 0.3.1 发布说明
 
-> **发布状态（2026-12-24 更新）**：**2026-12-24 最终验收通过并已签收**；0.3.1 仍尚未提交、未打 tag、未推送、未发布（npm `latest` 仍是 0.3.0）。本版本是 **DSH 0.3.0 版本线兼容性发布**：兼容范围已于 2026-12-22 放宽为 `^0.3.0-0`（覆盖整个 0.3.0 版本线），规则保存 400 已修复并回归；已完成 DSH 0.3.0-rc.4 隔离实测、干净 tarball 安装验证、DSH 0.3.0-alpha.1 加载/API 冒烟，以及正式桌面（重启后 pid 2728）真实已登录 UI 侧栏生图端到端验收。判定、限定与证据见 [RELEASE-CHECKLIST.md](RELEASE-CHECKLIST.md)；下一步只剩用户授权后的提交 / tag / push / publish 及发布后核对。
+> **发布状态（2026-12-24 更新）**：**已发布**（2026-12-24 01:47:28 +0800，npm `latest = 0.3.1`；GitHub `main` 发布提交 `d2e9747`、tag `v0.3.1` 指向该提交，[GitHub Release v0.3.1](https://github.com/baijinjinjin/dsh-gemini-image/releases/tag/v0.3.1) 已创建；发布后文档状态回填为后续独立提交）。2026-12-24 最终验收通过并已签收，随后完成发布。本版本是 **DSH 0.3.0 版本线兼容性发布**：兼容范围已于 2026-12-22 放宽为 `^0.3.0-0`（覆盖整个 0.3.0 版本线），规则保存 400 已修复并回归；已完成 DSH 0.3.0-rc.4 隔离实测、干净 tarball 安装验证、DSH 0.3.0-alpha.1 加载/API 冒烟，以及正式桌面（重启后 pid 2728）真实已登录 UI 侧栏生图端到端验收。判定、限定与证据见 [RELEASE-CHECKLIST.md](RELEASE-CHECKLIST.md)；已发布产物与哈希见 §6。
 
 - 版本：0.3.1（`package.json` 的 `version` 与 `dsh.version` 已同步）
-- 日期：2026-12-21（初版）；2026-12-22 更新；2026-12-24 最终验收通过并签收（未发布）
+- 日期：2026-12-21（初版）；2026-12-22 更新；2026-12-24 最终验收通过并签收；**2026-12-24 01:47:28 +0800（北京时间）实际发布**
 - 上一版本：0.3.0（2026-12-17）
 - 包名 / 插件 id：`dsh-gemini-image`；界面名「图片直显」/ Inline Images
 - 定位：让 0.3.0 已有功能在 DSH 0.3.0 版本线（`^0.3.0-0`）上继续工作；**不新增功能、协议或模型能力**
@@ -68,7 +68,7 @@
 要求：DSH `^0.3.0-0`（整个 0.3.0 版本线，含 alpha.1、rc.1–rc.4 与 0.3.x 正式版；Node 要求由 DSH 自身声明，如 0.3.0-rc.4 要求 `^24.22.3 || >=26.13.1`）；插件清单 Node `^22.19.0 || >=24.0.0`。Web 端。
 
 ```bash
-# 从 npm（0.3.1 发布后）
+# 从 npm（0.3.1 已发布）
 dsh plugin --profile web add dsh-gemini-image@0.3.1
 
 # 从 GitHub 仓库
@@ -82,10 +82,16 @@ dsh plugin --profile web add ./dsh-gemini-image-0.3.1.tgz
 - 从 0.3.0 升级：先将 DSH 升到 0.3.0 版本线中的任一受支持版本，再用原安装来源就地重装 0.3.1（npm / GitHub / 本地 tarball / `link:`），然后重启。配置与已保存的生图记录格式未变，无需迁移。
 - 回退：0.3.1 不能降级运行在 DSH 0.2.x 上；回退到 0.3.0 需同时回到 DSH `>=0.2.2-0 <0.3.0-0` 的宿主。`docs/` 不在 npm tarball 中，文档从仓库阅读。
 
-## 6. 已知限制与待办
+## 6. 发布产物、已知限制与后续事项
 
-- **下一步（已无发布阻塞项）**：2026-12-24 最终验收通过并签收（V-R1–V-R8，限定见 §4）；下一步只剩用户授权后的 commit / tag `v0.3.1` / push / publish 及发布后核对（npm `latest`、tarball、插件市场条目；步骤见 [RELEASE-CHECKLIST.md](RELEASE-CHECKLIST.md)）。
-- **未发布状态**：0.3.1 尚未提交、未打 tag、未推送、未发布；npm `latest` 仍为 0.3.0；GitHub `main` 仍为 `d2b24ff`（tag `v0.3.0`）；本次改动在工作树中。发布时禁止 `git add -A`：`.tmp/` 未忽略、约 793 MB 且含敏感文件。
+- **发布已完成（已无发布阻塞项）**：2026-12-24 最终验收通过并签收（V-R1–V-R8，限定见 §4）后，已完成 commit / tag `v0.3.1` / push / npm publish 及发布后核对（npm `latest`、tarball 哈希与包清单；记录见 [RELEASE-CHECKLIST.md](RELEASE-CHECKLIST.md) §4–§5）。插件市场条目由 cron 刷新，属非阻塞后续（见本节末尾）。
+- **已发布与可追溯产物（2026-12-24）**：
+  - **npm**：`dsh-gemini-image@0.3.1` 已发布，北京时间 **2026-12-24 01:47:28 +0800**（registry `time["0.3.1"] = "2026-12-23T17:47:28.008Z"`），`dist-tags.latest = 0.3.1`（最终状态）；发布账号 `baijinjinjin`（`npm whoami`，不记录任何凭据）。
+  - **tarball**：<https://registry.npmjs.org/dsh-gemini-image/-/dsh-gemini-image-0.3.1.tgz>，下载 **83987 B**，**13 个文件**，unpackedSize **297654**；shasum `97fe9d12985487430141bfcd86be50a821f9c41e`；integrity `sha512-E5gt2PismySXriTfAtAvXw4H7YMFrpFWY5bNULaoHP8n/2OoXQaAHLx4KTfJrjhwIv8mMW+sPELxQfm2VHTewQ==`。
+  - **包清单核对**：`engines.dsh` 与 peer `@deepseek-ai/dsh` 为 `^0.3.0-0`；`engines.node` 为 `^22.19.0 || >=24.0.0`；无 `dependencies` / `scripts` 字段。
+  - **Git**：发布提交 `d2e97477cb0c30fd810673f33fed8900f7f6930f`（短 `d2e9747`，`main` 发布时 HEAD，已 push `origin main`；提交时间 2026-12-24T01:36:26+08:00，subject `release: v0.3.1 for DSH 0.3.0 line`）；注释 tag `v0.3.1` 已创建并推送、指向该提交（不回写、不改指向）。[GitHub Release v0.3.1](https://github.com/baijinjinjin/dsh-gemini-image/releases/tag/v0.3.1) 已创建，非草稿、非预发布。
+  - **发布后文档状态**：本说明与交接、清单文档的状态回填是**发布后的独立文档提交**（后续提交），不包含在发布提交 `d2e9747` 内，也不改变 `v0.3.1` tag 的指向。
+  - **提交卫生（仍适用）**：禁止 `git add -A`；`.tmp/` 未跟踪、未忽略，约 793 MB 且含敏感文件，后续提交只显式暂存目标文档。
 - **0.2.x 不兼容**：0.3.1 只接受 DSH `^0.3.0-0`（整个 0.3.0 版本线）；0.2.x 用户留在 0.3.0。
 - 以下 0.3.0 限制保持不变（详见 [RELEASE-0.3.0.md](RELEASE-0.3.0.md)）：
   - 跨轮无状态：每次发送只带本轮图片与指令；更早轮次只展示、不重放。
@@ -95,12 +101,12 @@ dsh plugin --profile web add ./dsh-gemini-image-0.3.1.tgz
   - 每会话最多 50 条记录（丢最旧），文本截断 4000 字符；删除记录不删工作区图片。
 - 生成图片不自动清理；请求体 64MB、响应 96MB、超时 180 秒、上游重定向拒绝。
 - **已知非阻塞兼容边界（V-R8）**：若上游发 OpenAI 式 `[DONE]`，真实 Gemini SDK 适配器报 `Unexpected token 'D'` 且不消费后续帧；真实 Gemini 流尾帧为原生 JSON 带 `finishReason`，不走该路径，未改源码。验收限定（V-R3 未单独重放正式跨源请求、正式已测 Nano Banana 2 Lite / 隔离测 Nano Banana 2 等）见 §4。
-- npm 发布后，插件市场由 cron（UTC 02:23 / 北京 10:23）按 npm 更新；市场条目的旧文案不会随 cron 自动改写，需要另提 awesome 仓库 PR（不阻塞本次发布）。
+- **发布后市场同步（非阻塞）**：npm 已发布，插件市场由 cron（UTC 02:23 / 北京 10:23）按 npm 更新；市场条目的旧文案不会随 cron 自动改写，需要另提 awesome 仓库 PR（不阻塞本次发布）。
 
 ## 7. 相关文档
 
 - [HANDOVER.md](HANDOVER.md) — 交接与开发/调试/发布流程
-- [RELEASE-CHECKLIST.md](RELEASE-CHECKLIST.md) — 0.3.1 发布前门禁、真实验收矩阵与发布步骤
+- [RELEASE-CHECKLIST.md](RELEASE-CHECKLIST.md) — 0.3.1 发布门禁、真实验收矩阵、实际发布记录与发布后指南
 - [UPGRADE-0.3.0.md](UPGRADE-0.3.0.md) — DSH 0.3.0-rc.4 适配审计与迁移依据
 - [RELEASE-0.3.0.md](RELEASE-0.3.0.md) — 0.3.0 历史发布说明（旧兼容范围与旧鉴权方式仅适用于 0.3.0）
 - [UI-SPEC-v0.3.1.md](UI-SPEC-v0.3.1.md) — 侧栏 UI 规格（规格修订号 v0.3.1，非插件版本）
