@@ -1,5 +1,7 @@
 # dsh-gemini-image 0.3.1 发布说明
 
+> **历史记录范围**：本文记录已发布的 0.3.1（`d2e9747` / tag `v0.3.1` / npm `0.3.1`，发布提交不包含后续工作树改动）。2026-12-27 起工作树新增的未发布行为（模型标注仅提示、客户端不再按 `imageCapable` / `hasKey` 拦截发送、已保存选择优先恢复等）见 [HANDOVER.md](HANDOVER.md)；本文的已发布哈希、commit、tag 与限制描述保持 0.3.1 历史事实。
+
 > **发布状态（2026-12-24 更新）**：**已发布**（2026-12-24 01:47:28 +0800，npm `latest = 0.3.1`；GitHub `main` 发布提交 `d2e9747`、tag `v0.3.1` 指向该提交，[GitHub Release v0.3.1](https://github.com/baijinjinjin/dsh-gemini-image/releases/tag/v0.3.1) 已创建；发布后文档状态回填为后续独立提交）。2026-12-24 最终验收通过并已签收，随后完成发布。本版本是 **DSH 0.3.0 版本线兼容性发布**：兼容范围已于 2026-12-22 放宽为 `^0.3.0-0`（覆盖整个 0.3.0 版本线），规则保存 400 已修复并回归；已完成 DSH 0.3.0-rc.4 隔离实测、干净 tarball 安装验证、DSH 0.3.0-alpha.1 加载/API 冒烟，以及正式桌面（重启后 pid 2728）真实已登录 UI 侧栏生图端到端验收。判定、限定与证据见 [RELEASE-CHECKLIST.md](RELEASE-CHECKLIST.md)；已发布产物与哈希见 §6。
 
 - 版本：0.3.1（`package.json` 的 `version` 与 `dsh.version` 已同步）

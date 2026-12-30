@@ -1,7 +1,8 @@
 # dsh-gemini-image 交接文档
 
-- 更新日期：2026-12-24
+- 更新日期：2026-12-27（补记未发布工作树改动；0.3.1 已发布事实仍为 2026-12-24）
 - 当前版本：**0.3.1**（2026-12-21 发布准备，2026-12-22 更新，2026-12-24 最终验收通过并签收；`package.json` 的 `version` 与 `dsh.version` 已同步为 0.3.1。**2026-12-24 01:47:28 +0800 已发布**：npm `latest = 0.3.1`（最终状态），发布账号 `baijinjinjin`；GitHub `main` 发布提交 `d2e97477cb0c30fd810673f33fed8900f7f6930f`（`d2e9747`），tag `v0.3.1` 已推送并指向该提交，[GitHub Release](https://github.com/baijinjinjin/dsh-gemini-image/releases/tag/v0.3.1) 已创建；发布后文档状态回填为后续独立提交）
+- 未发布工作树改动（2026-12-27）：生图小会话保留下拉三种标注（可生图 / 可生图（缺凭据）/ 非生图），但它们只是 provider 级提示，不是模型真实能力证明；客户端发送路径已移除按 `imageCapable` / `hasKey` 的预检拦截，目录内任意模型均可手动选择并真实 `POST /generations`，已保存选择无条件优先并恢复。服务端本次未改，仍仅接受 `google-generative-ai`，其它协议返回 `400 unsupported_provider`，缺凭据 `missing_credential`、未知 provider `unknown_provider`。这些改动仅在未提交工作树，未改版本号、未提交、未打 tag、未推送、未发布；已发布的 0.3.1（`d2e9747` / `v0.3.1` / npm `0.3.1`）不含这些行为。工作树 `node selftest.mjs` 130 PASS / 0 FAIL，`git diff --check` exit 0。
 - 仓库：<https://github.com/baijinjinjin/dsh-gemini-image>
 - npm：<https://www.npmjs.com/package/dsh-gemini-image>
 - 插件 id：`dsh-gemini-image`；界面名：**图片直显** / Inline Images
@@ -16,6 +17,7 @@
 
 | 项 | 状态 |
 | --- | --- |
+| 未发布工作树改动（2026-12-27） | 模型下拉三种标注仅作 provider 级提示，不是模型真实能力证明；`client.js` 已移除发送路径按 `imageCapable` / `hasKey` 的预检拦截（同时删除已不用的 `sideNoImageModel` / `sideNoCredential` 文案键），目录内任意模型可手动选择并真实 `POST /generations`；已保存选择（localStorage）无条件优先并恢复。服务端未改，仍只接受 `google-generative-ai`，其它协议真实请求返回 `400 unsupported_provider`（缺凭据 `missing_credential`、未知 provider `unknown_provider`）。改动仅在未提交工作树，未改版本号、未提交、未打 tag、未推送、未发布，不包含在上方已发布的 0.3.1 中；工作树 `node selftest.mjs` 为 130 PASS / 0 FAIL，`git diff --check` exit 0 |
 | npm | `dsh-gemini-image@0.3.1` **已发布**，`dist-tags.latest = 0.3.1`（最终状态）；发布时间北京时间 2026-12-24 01:47:28 +0800（registry `2026-12-23T17:47:28.008Z`），发布账号 `baijinjinjin`；tarball 下载 83987 B、13 个文件、unpackedSize 297654，shasum `97fe9d12985487430141bfcd86be50a821f9c41e`，integrity `sha512-E5gt2PismySXriTfAtAvXw4H7YMFrpFWY5bNULaoHP8n/2OoXQaAHLx4KTfJrjhwIv8mMW+sPELxQfm2VHTewQ==`；核对 `engines.dsh`/peer `^0.3.0-0`、`engines.node` `^22.19.0 || >=24.0.0`，无 `dependencies`/`scripts` 字段 |
 | GitHub | `main` 发布提交 `d2e97477cb0c30fd810673f33fed8900f7f6930f`（短 `d2e9747`，提交时间 2026-12-24T01:36:26+08:00，subject `release: v0.3.1 for DSH 0.3.0 line`）已推送 `origin main`；注释 tag `v0.3.1` 已创建并推送，指向该提交（不回写、不改指向）；[GitHub Release v0.3.1](https://github.com/baijinjinjin/dsh-gemini-image/releases/tag/v0.3.1) 已创建，非草稿、非预发布。**发布后文档状态回填是后续独立提交**，不包含在发布提交内 |
 | 插件市场 | 收录 PR https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/pull/22649 已合并；版本由市场 cron（UTC 02:23 = 北京 10:23）自动从 npm 抓取，无需再提 PR；条目文案仍是 0.2.x 收录时的旧描述（未含 0.3.0 生图侧栏），本地镜像 `docs/awesome-dsh-plugin/...yml` 不改 |
@@ -148,8 +150,8 @@ selftest.mjs (1371 行)    离线自测（mock ctx / fetch / session / waterfall
 - 交互：
   - 每轮提交 = 提示词 + 本轮选中的图片；生成中发送按钮变「取消」（`DELETE /generations/{id}` 中止上游，落 `cancelled` 记录，保留输入与已选图）。
   - 生成结果显示在记录卡里；每张图有「用作输入」（读回字节作下一轮输入，按文件去重）、删除（不删工作区图片）。
-  - 模型选择：复用 DSH 模型目录 `ctx.get('modelDirectories').directoryFor(sessionId)`（provider + model + reasoning effort），**只读快照、不调 `directory.select`**，不改会话当前模型；选择存 `localStorage`（`dsh-gemini-image.v030.*`），刷新恢复。默认优先 `imageCapable && hasKey` 的模型（id/name 含 `image`/`nano-banana`/`banana`/`imagen` 靠前）。
-  - 能力标注：宿主 `GET /generate-config` 按 provider 返回 `imageCapable`（`api === 'google-generative-ai'` 且声明了 `apiKeyEnv`）与 `hasKey`（`ctx.credentials.resolve` 可解），**不返回端点与密钥**。非生图 provider 发送时宿主返回 `400 unsupported_provider`。
+  - 模型选择：复用 DSH 模型目录 `ctx.get('modelDirectories').directoryFor(sessionId)`（provider + model + reasoning effort），**只读快照、不调 `directory.select`**，不改会话当前模型；选择存 `localStorage`（`dsh-gemini-image.v030.*`），刷新恢复。已保存选择（按 provider+model 定位，无论标注为非生图、缺 capability 或缺凭据）无条件优先并恢复，能力加载后的默认推荐不会覆盖它；仅无已保存选择时，默认推荐按「可生图且有凭据 → 可生图 → 当前会话模型 → 目录首项」（生图候选 id/name 含 `image`/`nano-banana`/`banana`/`imagen` 靠前）。
+  - 能力标注（仅提示）：宿主 `GET /generate-config` 按 provider 返回 `imageCapable`（`api === 'google-generative-ai'` 且声明了 `apiKeyEnv`）与 `hasKey`（`ctx.credentials.resolve` 可解），**不返回端点与密钥**。两者只是 provider 级提示，不是模型真实能力的证明；下拉三种后缀保留。2026-12-27 未发布工作树已移除客户端发送前按 `imageCapable` / `hasKey` 的预检拦截（及其 `sideNoImageModel` / `sideNoCredential` 文案键）：任意目录模型可手动选择并真实 `POST /generations`，已保存选择优先恢复，发送按钮仍只在空提示或未选目标时禁用，其余生成校验照旧。服务端未改：仍只接受 `google-generative-ai` 协议，其它协议的真实请求返回 `400 unsupported_provider`，缺凭据返回 `missing_credential`，未知 provider 返回 `unknown_provider`；放开仅指允许尝试，不代表其它标注模型一定能出图。
   - 会话图片：面板「会话图片 N」合并「当前聊天窗口内 user 节点图片」+「宿主读完整会话日志得到的用户图片附件」（`GET /session-images?sessionId=…`，只返回附件引用），按 `attachmentId` 去重；点击勾选/取消。
   - 本地图片：文件选择器、拖拽、粘贴（JPEG/PNG/WebP）；客户端不设张数/字节上限，服务端 `POST /generations` 有 64MB 请求体硬上限（`413 body_too_large`）。
   - 悬停大图：鼠标悬停（或键盘聚焦）候选缩略图时，在面板上方弹出最大 240px 高的大图预览（`.dgi-side-attach-preview`，`object-fit: contain`），移开/失焦消失。
@@ -308,10 +310,10 @@ git 历史要点：`347e237`（修 settings 卡 `ref` undefined → null 才能�
 
 ---
 
-## 9. 已知限制（0.3.0 / 0.3.1）
+## 9. 已知限制（0.3.0 / 0.3.1；含 2026-12-27 未发布工作树说明）
 
 - **跨轮无状态**：每次发送只带本轮图片与指令；更早轮次只展示不重放（Gemini 生图模型要求历史里的 `thoughtSignature` 原样保留，记录不存）。
-- **生图能力按 provider 判断**：DSH 模型目录没有输出模态字段；`imageCapable` 是 provider 级标注，非 `google-generative-ai` provider 发送返回 `400 unsupported_provider`。
+- **生图能力按 provider 判断（仅提示，不是模型真实能力证明）**：DSH 模型目录没有输出模态字段；`imageCapable` / `hasKey` 是 provider 级标注。2026-12-27 未发布工作树保留三种标注但移除客户端发送前预检拦截：任意目录模型可手动选择并提交，已保存选择无条件优先并恢复（即使标非生图、缺 capability 或缺凭据）。服务端未改，仍只接受 `google-generative-ai` 协议，其它协议 provider 的真实请求返回 `400 unsupported_provider`，缺凭据返回 `missing_credential`，未知 provider 返回 `unknown_provider`；放开仅表示允许尝试，不代表其它标注模型一定能出图。
 - **会话日志格式**：会话图片全历史依赖 `session.v4.jsonl.zstd` / `session.jsonl.zstd`；日志缺失/格式不同/解压失败时只显示当前聊天窗口内的图片。
 - **预览降级**：无 `uiConversation.imageUrl` 或预览失败时用「图片」/「Image」占位，仍可勾选/移除。
 - **记录保留**：每会话最多 50 条（丢最旧），文本截断 4000 字符；删除记录不删工作区图片；记录写入单进程串行（多进程后写者为准）。

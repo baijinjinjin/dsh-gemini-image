@@ -230,8 +230,6 @@ window.__ModuleLoader__.load({
         sideImageCapable: '可生图',
         sideImageNoKey: '可生图（缺凭据）',
         sideNotImageCapable: '非生图',
-        sideNoImageModel: '当前模型不能生图，请选择带「可生图」标记的模型',
-        sideNoCredential: '该模型缺少可用的 API 凭据',
         sideUseAsInput: '用作输入',
         sideErrUnknownProvider: '未知的模型提供方',
         sideErrUnsupportedProvider: '该模型不支持生图（不是 google-generative-ai 协议）',
@@ -397,8 +395,6 @@ window.__ModuleLoader__.load({
         sideImageCapable: 'image-capable',
         sideImageNoKey: 'image-capable (no key)',
         sideNotImageCapable: 'not image-capable',
-        sideNoImageModel: 'The selected model cannot generate images; choose an image-capable model',
-        sideNoCredential: 'No API credential is available for this model',
         sideUseAsInput: 'Use as input',
         sideErrUnknownProvider: 'Unknown model provider',
         sideErrUnsupportedProvider: 'This provider cannot generate images (not google-generative-ai)',
@@ -2410,20 +2406,24 @@ window.__ModuleLoader__.load({
       return best.key
     }
 
-    /** 默认选择：上次（生图可用的）→ 可生图模型 → 上次（任意）→ 当前会话模型 → 目录第一项。 */
-    function pickDefaultModelKey(list, current, capabilities) {
-      const hasCaps = capabilities && typeof capabilities === 'object' && Object.keys(capabilities).length > 0
-      const saved = loadSavedSelection()
-      if (saved) {
-        const hit = list.find((item) => item.provider === saved.provider && item.model.id === saved.model)
-        if (hit && (!hasCaps || isImageModel(capabilities, hit.provider))) return hit.key
-      }
+    /** 在目录中按 provider+model 定位已保存的选择；能力标注不参与命中。 */
+    function findSavedModelKey(list, saved) {
+      if (!saved) return ''
+      const hit = list.find((item) => item.provider === saved.provider && item.model.id === saved.model)
+      return hit ? hit.key : ''
+    }
+
+    /** 当前选中项是否就是恢复的已保存选择（此时不允许能力加载后的自动推荐覆盖它）。 */
+    function isRestoredSavedSelection(list, saved, key) {
+      return key !== '' && key === findSavedModelKey(list, saved)
+    }
+
+    /** 默认选择：上次保存的选择（无论能力标注）→ 有凭据的可生图模型 → 可生图模型 → 当前会话模型 → 目录第一项。 */
+    function pickDefaultModelKey(list, current, capabilities, saved = loadSavedSelection()) {
+      const savedKey = findSavedModelKey(list, saved)
+      if (savedKey) return savedKey
       const imageKey = pickImageModelKey(list, capabilities)
       if (imageKey) return imageKey
-      if (saved) {
-        const hit = list.find((item) => item.provider === saved.provider && item.model.id === saved.model)
-        if (hit) return hit.key
-      }
       if (current) {
         const currentModelId =
           typeof current.model === 'string'
@@ -2636,7 +2636,6 @@ window.__ModuleLoader__.load({
       const selectedKeyRef = useRef('')
       selectedKeyRef.current = selectedKey
       const capabilitiesRef = useRef({})
-      const configLoadedRef = useRef(false)
 
       const chat = typeof props.useChat === 'function' ? props.useChat((snapshot) => snapshot) : undefined
       const windowImages = collectSessionImages(chat)
@@ -2693,8 +2692,9 @@ window.__ModuleLoader__.load({
               setOptions(list)
               setSelectedKey((previous) => {
                 if (previous && list.some((item) => item.key === previous)) return previous
-                const key = pickDefaultModelKey(list, snapshot && snapshot.current, capabilitiesRef.current)
-                autoSelectedRef.current = true
+                const saved = loadSavedSelection()
+                const key = pickDefaultModelKey(list, snapshot && snapshot.current, capabilitiesRef.current, saved)
+                autoSelectedRef.current = !isRestoredSavedSelection(list, saved, key)
                 selectedKeyRef.current = key
                 return key
               })
@@ -2731,7 +2731,6 @@ window.__ModuleLoader__.load({
               }
             }
             capabilitiesRef.current = map
-            configLoadedRef.current = true
             setCapabilities(map)
             setConfigLoaded(true)
           })
@@ -3018,19 +3017,6 @@ window.__ModuleLoader__.load({
         if (!target) {
           setSendError('sideNoModel')
           return
-        }
-        if (configLoadedRef.current) {
-          const cap = modelCapability(capabilitiesRef.current, target.provider)
-          if (!cap || cap.imageCapable !== true) {
-            setSendError('sideNoImageModel')
-            setSendErrorDetail('')
-            return
-          }
-          if (cap.hasKey !== true) {
-            setSendError('sideNoCredential')
-            setSendErrorDetail('')
-            return
-          }
         }
         const clientId = makeClientRecordId()
         const controller = typeof AbortController === 'function' ? new AbortController() : undefined

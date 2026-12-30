@@ -1208,6 +1208,36 @@ async function buildGenerateConfig(ctx) {
       })
     }
   }
+  // 兼容通过 ctx.llm.registerAdapter 注册的动态中继 provider（如 gemini-desktop）
+  try {
+    const llm = typeof ctx.get === 'function' ? ctx.get('llm') : undefined
+    if (llm !== null && typeof llm === 'object' && typeof llm.listProviders === 'function') {
+      const dynamic = llm.listProviders()
+      if (Array.isArray(dynamic)) {
+        for (const dp of dynamic) {
+          if (!dp || dp.id !== 'gemini-desktop' || list.some((item) => item.id === dp.id)) continue
+          let modelIds = []
+          if (typeof llm.listModels === 'function') {
+            const rawModels = await llm.listModels(dp.id)
+            if (Array.isArray(rawModels)) {
+              modelIds = rawModels
+                .map((raw) => (typeof raw === 'string' ? raw : typeof raw?.id === 'string' ? raw.id : ''))
+                .filter((m) => m !== '')
+            }
+          }
+          list.push({
+            id: dp.id,
+            displayName: typeof dp.name === 'string' && dp.name !== '' ? dp.name : 'Gemini Desktop (中继)',
+            imageCapable: true,
+            hasKey: true,
+            models: modelIds.length > 0 ? modelIds : ['gemini-desktop-relay'],
+          })
+        }
+      }
+    }
+  } catch {
+    // 动态 provider 读取失败不影响静态配置列表。
+  }
   return list
 }
 
@@ -1261,6 +1291,73 @@ async function handleGenerate(ctx, payload, deps) {
   return runGeneration(ctx, deps, { sessionId, provider, model, prompt, images, id })
 }
 
+const MD_IMAGE_REF_RE = /!\[[^\]]*\]\(\s*(?:<([^>\r\n]+)>|([^)\s]+))(?:\s+["'][^"']*["'])?\s*\)/g
+const REF_EXT_MIME = {
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
+}
+
+/**
+ * 通用解析模型文本中引用的工作区本地 Markdown 图片（不耦合特定 provider 或插件）。
+ * 仅接受位于 sessionDir 内、真实存在、扩展名为常见图片的相对路径；忽略外链与 data URI。
+ * @param {string} text - 模型回复文本。
+ * @param {string | undefined} sessionDir - 会话工作区目录。
+ * @returns {Array<{file: string, mimeType: string, bytes: number}>} 校验通过的图片引用。
+ */
+function collectReferencedWorkspaceImages(text, sessionDir) {
+  if (typeof text !== 'string' || text === '' || typeof sessionDir !== 'string' || sessionDir === '') return []
+  let rootReal
+  try {
+    rootReal = realpathSync(sessionDir)
+  } catch {
+    return []
+  }
+  const rootPrefix = rootReal.endsWith(sep) ? rootReal : `${rootReal}${sep}`
+  const seen = new Set()
+  const found = []
+  MD_IMAGE_REF_RE.lastIndex = 0
+  let match
+  while ((match = MD_IMAGE_REF_RE.exec(text)) !== null) {
+    const rawTarget = (match[1] ?? match[2] ?? '').trim()
+    if (!rawTarget || /^(?:https?:|data:|file:|\/\/)/i.test(rawTarget)) continue
+    let decoded = rawTarget
+    try {
+      decoded = decodeURIComponent(rawTarget)
+    } catch {
+      // 保留原始字符串交由后续路径校验处理
+    }
+    if (isAbsolute(decoded)) continue
+    const ext = decoded.toLowerCase().match(/\.(?:png|jpe?g|webp)$/)?.[0]
+    if (!ext || !REF_EXT_MIME[ext]) continue
+    let targetReal
+    try {
+      targetReal = realpathSync(resolve(rootReal, decoded))
+    } catch {
+      continue
+    }
+    const insideRoot =
+      process.platform === 'win32'
+        ? targetReal.toLowerCase().startsWith(rootPrefix.toLowerCase())
+        : targetReal.startsWith(rootPrefix)
+    if (!insideRoot) continue
+    let stat
+    try {
+      stat = statSync(targetReal)
+      if (!stat.isFile() || stat.size <= 0) continue
+    } catch {
+      continue
+    }
+    const rel = targetReal.slice(rootPrefix.length).replace(/\\/g, '/')
+    const dedupeKey = process.platform === 'win32' ? rel.toLowerCase() : rel
+    if (seen.has(dedupeKey)) continue
+    seen.add(dedupeKey)
+    found.push({ file: rel, mimeType: REF_EXT_MIME[ext], bytes: stat.size })
+  }
+  return found
+}
+
 /**
  * 执行一次生图：读 provider 配置与凭据 → 白名单请求体 → 固定端点 → 拒绝重定向 → 落盘 → 记记录。
  * @param {object} ctx - cordis 上下文。
@@ -1298,6 +1395,60 @@ async function runGeneration(ctx, deps, input) {
     return { ok: false, status, code, error: safe, record: baseRecord }
   }
   try {
+    // 动态中继分支：gemini-desktop 通过 ctx.llm.stream() 转发，不走 llm-pi-ai 静态 HTTP 配置
+    if (input.provider === 'gemini-desktop') {
+      const llm = typeof ctx.get === 'function' ? ctx.get('llm') : undefined
+      if (llm === null || typeof llm !== 'object' || typeof llm.stream !== 'function') {
+        return fail(400, 'unknown_provider', `provider ${input.provider} 未在 DSH ctx.llm 中注册`)
+      }
+      const signal =
+        typeof AbortSignal.any === 'function'
+          ? AbortSignal.any([controller.signal, AbortSignal.timeout(GENERATE_TIMEOUT_MS)])
+          : controller.signal
+      const content = [
+        ...input.images.map((image) => ({ type: 'image', mimeType: image.mimeType, data: image.data })),
+        { type: 'text', text: input.prompt },
+      ]
+      let replyText = ''
+      let finishError = null
+      for await (const chunk of llm.stream({
+        provider: input.provider,
+        model: input.model,
+        sessionId: input.sessionId,
+        messages: [{ role: 'user', content }],
+        signal,
+      })) {
+        if (!chunk || typeof chunk !== 'object') continue
+        if (chunk.type === 'text-delta' && typeof chunk.text === 'string') {
+          replyText += chunk.text
+        } else if (chunk.type === 'finish' && (chunk.reason?.kind === 'error' || chunk.reason?.kind === 'aborted')) {
+          finishError = chunk.reason.failure || { code: 'generate_failed', message: `relay finished: ${chunk.reason.kind}` }
+        }
+      }
+      if (finishError !== null) {
+        const mappedCode =
+          finishError.code === 'ABORTED'
+            ? 'cancelled'
+            : finishError.code === 'RELAY_TIMEOUT'
+              ? 'timeout'
+              : 'generate_failed'
+        return fail(
+          mappedCode === 'cancelled' ? 400 : mappedCode === 'timeout' ? 504 : 502,
+          mappedCode,
+          finishError.message || 'gemini-desktop 中继调用失败',
+        )
+      }
+      baseRecord.text = replyText
+      baseRecord.images = collectReferencedWorkspaceImages(replyText, deps.workingDirectory(input.sessionId))
+      baseRecord.status = 'ok'
+      baseRecord.durationMs = Date.now() - started
+      try {
+        appendRecord(input.sessionId, baseRecord)
+      } catch (error) {
+        trace(`record write failed: ${error?.message ?? error}`)
+      }
+      return { ok: true, record: baseRecord }
+    }
     const providers = readLlmProviders(ctx)
     const providerConfig = providers?.[input.provider]
     if (providerConfig === null || typeof providerConfig !== 'object') {

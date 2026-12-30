@@ -1086,9 +1086,9 @@ ok('多次 apply 后仍能还原', globalThis.fetch === originalFetch)
 
   // DSH 0.3.0 版本线适配：兼容声明、路由鉴权、React 19 元素工厂、公共 sessions.binding
   const pkg = JSON.parse(await readFile(new URL('./package.json', import.meta.url), 'utf8'))
-  ok('0.3.0 版本线：engines.dsh 接受整个 0.3.0 预发布与 0.3.x（^0.3.0-0）', pkg.engines?.dsh === '^0.3.0-0')
+  ok('0.3.x/0.4.x 版本线：engines.dsh 兼容 0.3.x 与 0.4.0-rc.1（>=0.3.0-0 <0.5.0）', pkg.engines?.dsh === '>=0.3.0-0 <0.5.0')
   ok(
-    '0.3.0 版本线：peerDependencies.@deepseek-ai/dsh 与 engines.dsh 一致',
+    '0.3.x/0.4.x 版本线：peerDependencies.@deepseek-ai/dsh 与 engines.dsh 一致',
     pkg.peerDependencies?.['@deepseek-ai/dsh'] === pkg.engines?.dsh,
   )
   ok(
@@ -1382,6 +1382,546 @@ ok('多次 apply 后仍能还原', globalThis.fetch === originalFetch)
         () => readAttachmentFunction(failedReadCtx, 'sess-neg', {}),
         'attachment read failed',
       )),
+  )
+
+  // R6/R7：模型标注仅提示，不拦截发送；已保存选择（无论标注）优先于默认推荐。
+  // 以下回调与决策函数都从真实 client.js 源码提取后执行，避免只测一份复制出来的逻辑。
+  const extractClientBraceBlock = (source, openIndex) => {
+    if (openIndex < 0 || source[openIndex] !== '{') return ''
+    let depth = 0
+    let quote = ''
+    let escaped = false
+    let lineComment = false
+    let blockComment = false
+    for (let i = openIndex; i < source.length; i += 1) {
+      const ch = source[i]
+      const next = source[i + 1]
+      if (lineComment) {
+        if (ch === '\n') lineComment = false
+        continue
+      }
+      if (blockComment) {
+        if (ch === '*' && next === '/') {
+          blockComment = false
+          i += 1
+        }
+        continue
+      }
+      if (quote) {
+        if (escaped) escaped = false
+        else if (ch === '\\') escaped = true
+        else if (ch === quote) quote = ''
+        continue
+      }
+      if (ch === '/' && next === '/') {
+        lineComment = true
+        i += 1
+        continue
+      }
+      if (ch === '/' && next === '*') {
+        blockComment = true
+        i += 1
+        continue
+      }
+      if (ch === "'" || ch === '"' || ch.charCodeAt(0) === 96) {
+        quote = ch
+        continue
+      }
+      if (ch === '{') depth += 1
+      else if (ch === '}') {
+        depth -= 1
+        if (depth === 0) return source.slice(openIndex, i + 1)
+      }
+    }
+    return ''
+  }
+  const extractClientFunctionSource = (name) => {
+    const start = clientText.indexOf('function ' + name + '(')
+    if (start < 0) return ''
+    const open = clientText.indexOf('{', start)
+    const block = extractClientBraceBlock(clientText, open)
+    return block ? clientText.slice(start, open) + block : ''
+  }
+  const sendStart = clientText.indexOf('const send = useCallback(async () => {')
+  const sendOpen = sendStart < 0 ? -1 : clientText.indexOf('{', sendStart)
+  const sendBlock = extractClientBraceBlock(clientText, sendOpen)
+  const sendSource = sendBlock ? 'async () => ' + sendBlock : ''
+  const sideErrorKeysStart = clientText.indexOf('const SIDE_ERROR_KEYS = {')
+  const sideErrorKeysBlock = extractClientBraceBlock(clientText, sideErrorKeysStart < 0 ? -1 : clientText.indexOf('{', sideErrorKeysStart))
+  const sideErrorKeySource = extractClientFunctionSource('sideErrorKey')
+  let sideErrorKey
+  try {
+    const SIDE_ERROR_KEYS = sideErrorKeysBlock ? new Function('return (' + sideErrorKeysBlock + ')')() : {}
+    sideErrorKey = sideErrorKeySource ? new Function('SIDE_ERROR_KEYS', 'return (' + sideErrorKeySource + ')')(SIDE_ERROR_KEYS) : null
+  } catch (error) {
+    sideErrorKey = null
+  }
+  const apiGenerationsMatch = clientText.match(/const API_GENERATIONS = '([^']+)'/)
+  const apiGenerations = apiGenerationsMatch ? apiGenerationsMatch[1] : ''
+  const sendStaticOk =
+    sendBlock !== '' &&
+    !/sideNoImageModel|sideNoCredential|configLoadedRef|capabilitiesRef|imageCapable|hasKey|modelCapability/.test(sendBlock) &&
+    sendBlock.includes('if (sending) return') &&
+    sendBlock.includes("if (text === '' || !sessionId) return") &&
+    sendBlock.includes('const target = options.find((item) => item.key === selectedKey)') &&
+    sendBlock.includes("setSendError('sideNoModel')") &&
+    sendBlock.includes('const res = await fetch(API_GENERATIONS, {') &&
+    sendBlock.includes("method: 'POST'") &&
+    sendBlock.includes('sessionId: sendSession,') &&
+    sendBlock.includes('provider: target.provider,') &&
+    sendBlock.includes('model: target.model.id,') &&
+    sendBlock.includes('sessionRef.current !== sendSession') &&
+    sendBlock.includes("setSendError(sideErrorKey(body && body.code) || 'sideSendFailedGeneric')") &&
+    sendBlock.includes("setSendErrorDetail(body && typeof body.error === 'string' ? body.error : '')") &&
+    typeof sideErrorKey === 'function'
+  ok('R6：send 无能力/凭据预检，保留 guards、POST /generations 与服务端错误本地化', sendStaticOk, sendBlock === '' ? '未找到 send 回调' : '')
+
+  const deprecatedSideKeys = ['sideNoImageModel', 'sideNoCredential']
+  const localeZhR6 = JSON.parse(await readFile(new URL('./locale/zh.json', import.meta.url), 'utf8'))
+  const localeEnR6 = JSON.parse(await readFile(new URL('./locale/en.json', import.meta.url), 'utf8'))
+  const annotationsRetained = ['sideImageCapable', 'sideImageNoKey', 'sideNotImageCapable'].every(
+    (key) => typeof DICT.zh[key] === 'string' && typeof DICT.en[key] === 'string' && typeof localeZhR6[key] === 'string' && typeof localeEnR6[key] === 'string',
+  )
+  const realErrorsRetained =
+    sideErrorKey('unsupported_provider') === 'sideErrUnsupportedProvider' &&
+    sideErrorKey('missing_credential') === 'sideErrMissingCredential' &&
+    ['sideErrUnsupportedProvider', 'sideErrMissingCredential'].every(
+      (key) =>
+        typeof DICT.zh[key] === 'string' &&
+        typeof DICT.en[key] === 'string' &&
+        typeof localeZhR6[key] === 'string' &&
+        typeof localeEnR6[key] === 'string',
+    )
+  const deprecatedGone =
+    deprecatedSideKeys.every((key) => !clientText.includes(key) && !(key in DICT.zh) && !(key in DICT.en) && !(key in localeZhR6) && !(key in localeEnR6))
+  ok('R6：三种标注与真实错误文案保留，两条旧预检文案已从 DICT/locale 清除', annotationsRetained && realErrorsRetained && deprecatedGone)
+
+  const r6Target = { key: 'textonly::writer-model', provider: 'textonly', providerName: 'Text Only', model: { id: 'writer-model', name: 'Writer Model' } }
+  const runSendCase = async (options = {}) => {
+    const capabilities = options.capabilities === undefined ? {} : options.capabilities
+    const response = options.response || { status: 200, body: { ok: true, record: { id: 'rec-r6', status: 'ok' } } }
+    const sessionId = options.sessionId === undefined ? 'sess-r6' : options.sessionId
+    const sessionRef = { current: sessionId }
+    const pendingRef = { current: null }
+    const requests = []
+    const state = {
+      sendErrors: [],
+      sendErrorDetails: [],
+      sendingChanges: [],
+      notices: [],
+      recordUpdates: [],
+      promptValues: [],
+      pickedValues: [],
+      showAttachments: [],
+      loadRecordsCalls: 0,
+    }
+    const env = {
+      sending: options.sending === true,
+      prompt: options.prompt === undefined ? '画一只猫' : options.prompt,
+      sessionId,
+      options: [r6Target],
+      selectedKey: options.selectedKey === undefined ? r6Target.key : options.selectedKey,
+      setSendError: (value) => { state.sendErrors.push(value) },
+      setSendErrorDetail: (value) => { state.sendErrorDetails.push(value) },
+      makeClientRecordId: () => 'gen-r6-test',
+      pendingRef,
+      setSending: (value) => { state.sendingChanges.push(value) },
+      setNotice: (value) => { state.notices.push(value) },
+      picked: [],
+      ctx: {},
+      readResultImageBytes: async () => { throw new Error('unexpected result image read') },
+      readAttachmentBytes: async () => { throw new Error('unexpected attachment read') },
+      normalizeImageMime: (value) => value,
+      API_GENERATIONS: apiGenerations,
+      fetch: async (url, init) => {
+        requests.push({ url, method: init && init.method, headers: init && init.headers, body: JSON.parse(init && init.body ? init.body : '{}') })
+        return {
+          ok: response.status >= 200 && response.status < 300,
+          status: response.status,
+          json: async () => JSON.parse(JSON.stringify(response.body)),
+        }
+      },
+      sessionRef,
+      setRecords: (value) => { state.recordUpdates.push(typeof value === 'function' ? value([]) : value) },
+      sideErrorKey,
+      setPrompt: (value) => { state.promptValues.push(value) },
+      setPicked: (value) => { state.pickedValues.push(value) },
+      setShowAttachments: (value) => { state.showAttachments.push(value) },
+      loadRecords: async () => { state.loadRecordsCalls += 1 },
+      // 旧预检依赖的注入项：若有人恢复能力/凭据拦截，行为断言会真实地拦下发不出去。
+      configLoadedRef: { current: options.configLoaded !== false },
+      capabilitiesRef: { current: capabilities },
+      modelCapability: (caps, providerId) =>
+        caps && typeof caps === 'object' && Object.prototype.hasOwnProperty.call(caps, providerId) ? caps[providerId] : undefined,
+    }
+    let runError = ''
+    try {
+      const build = new Function('env', 'const { ' + Object.keys(env).join(', ') + ' } = env; return (' + sendSource + ')')
+      const sendFn = build(env)
+      await sendFn()
+    } catch (error) {
+      runError = error instanceof Error ? error.message : String(error)
+    }
+    return { requests, state, pendingRef, runError, sourceReady: sendSource !== '' }
+  }
+  const expectedR6Body = {
+    id: 'gen-r6-test',
+    sessionId: 'sess-r6',
+    provider: r6Target.provider,
+    model: r6Target.model.id,
+    prompt: '画一只猫',
+    images: [],
+  }
+  const postedR6 = (run) =>
+    run.runError === '' &&
+    run.requests.length === 1 &&
+    run.requests[0].url === apiGenerations &&
+    run.requests[0].method === 'POST' &&
+    !!run.requests[0].headers &&
+    run.requests[0].headers['content-type'] === 'application/json' &&
+    isDeepStrictEqual(run.requests[0].body, expectedR6Body)
+  const r6Detail = (run) => run.runError || 'requests=' + run.requests.length + ' errors=' + JSON.stringify(run.state.sendErrors) + ' url=' + (run.requests[0] ? run.requests[0].url : '')
+  const completedR6 = (run) =>
+    postedR6(run) &&
+    isDeepStrictEqual(run.state.sendingChanges, [true, false]) &&
+    run.state.sendErrors[run.state.sendErrors.length - 1] === '' &&
+    run.pendingRef.current === null
+
+  const r6AnnotatedRun = await runSendCase({
+    capabilities: { [r6Target.provider]: { imageCapable: false, hasKey: true, models: [r6Target.model.id] } },
+  })
+  ok(
+    'R6：configLoaded 后选中 imageCapable=false（非生图）仍真实 POST，成功后写记录并清空输入',
+    completedR6(r6AnnotatedRun) &&
+      r6AnnotatedRun.state.recordUpdates.length === 1 &&
+      r6AnnotatedRun.state.recordUpdates[0][0] &&
+      r6AnnotatedRun.state.recordUpdates[0][0].id === 'rec-r6' &&
+      r6AnnotatedRun.state.promptValues[r6AnnotatedRun.state.promptValues.length - 1] === '' &&
+      isDeepStrictEqual(r6AnnotatedRun.state.pickedValues[r6AnnotatedRun.state.pickedValues.length - 1], []) &&
+      r6AnnotatedRun.state.showAttachments[r6AnnotatedRun.state.showAttachments.length - 1] === false,
+    r6Detail(r6AnnotatedRun),
+  )
+
+  const r6MissingCapRun = await runSendCase({ capabilities: {} })
+  ok('R6：provider 的 capability 缺失时 send 仍提交选中的模型', completedR6(r6MissingCapRun), r6Detail(r6MissingCapRun))
+
+  const r6NoKeyRun = await runSendCase({
+    capabilities: { [r6Target.provider]: { imageCapable: true, hasKey: false, models: [r6Target.model.id] } },
+  })
+  ok(
+    'R6：hasKey=false（可生图缺凭据标注）时 send 仍提交，不返回 sideNoCredential',
+    completedR6(r6NoKeyRun),
+    r6Detail(r6NoKeyRun),
+  )
+
+  const r6ErrorCases = [
+    { code: 'missing_credential', label: 'sideErrMissingCredential', diagnostic: 'provider textonly 缺少凭据（apiKeyEnv=TEST_KEY）' },
+    { code: 'unsupported_provider', label: 'sideErrUnsupportedProvider', diagnostic: 'provider textonly 不是 google-generative-ai 协议，不能用于生图' },
+  ]
+  const r6ErrorRuns = []
+  for (const item of r6ErrorCases) {
+    const run = await runSendCase({
+      capabilities: { [r6Target.provider]: { imageCapable: true, hasKey: true, models: [r6Target.model.id] } },
+      response: {
+        status: 400,
+        body: { ok: false, code: item.code, error: item.diagnostic, record: { id: 'rec-' + item.code, status: 'error' } },
+      },
+    })
+    r6ErrorRuns.push({ item, run })
+  }
+  const r6ErrorsOk = r6ErrorRuns.every(
+    ({ item, run }) =>
+      run.runError === '' &&
+      postedR6(run) &&
+      run.state.sendErrors[run.state.sendErrors.length - 1] === item.label &&
+      run.state.sendErrorDetails[run.state.sendErrorDetails.length - 1] === item.diagnostic &&
+      isDeepStrictEqual(run.state.sendingChanges, [true, false]) &&
+      run.state.promptValues.length === 0 &&
+      run.pendingRef.current === null,
+  )
+  ok(
+    'R6：服务端 missing_credential / unsupported_provider 仍真实回传并本地化显示（error 仅作诊断）',
+    r6ErrorsOk,
+    JSON.stringify(
+      r6ErrorRuns.map(({ run }) => ({
+        error: run.runError,
+        final: run.state.sendErrors[run.state.sendErrors.length - 1],
+        detail: run.state.sendErrorDetails[run.state.sendErrorDetails.length - 1],
+        posts: run.requests.length,
+      })),
+    ),
+  )
+
+  const r6GuardCases = [
+    { name: 'sending', options: { sending: true } },
+    { name: 'prompt', options: { prompt: '   ' } },
+    { name: 'sessionId', options: { sessionId: '' } },
+    { name: 'target', options: { selectedKey: 'missing::none' }, error: 'sideNoModel' },
+  ]
+  const r6GuardRuns = []
+  for (const item of r6GuardCases) r6GuardRuns.push({ item, run: await runSendCase(item.options) })
+  const r6GuardsOk = r6GuardRuns.every(({ item, run }) => {
+    if (run.runError !== '' || run.requests.length !== 0 || run.state.sendingChanges.length !== 0) return false
+    if (item.error) return run.state.sendErrors[run.state.sendErrors.length - 1] === item.error
+    return run.state.sendErrors.length === 0
+  })
+  ok(
+    'R6：sending / 空 prompt / 空 sessionId / 无匹配 target 的前置校验仍生效',
+    r6GuardsOk,
+    JSON.stringify(r6GuardRuns.map(({ item, run }) => ({ case: item.name, error: run.runError, posts: run.requests.length, sendErrors: run.state.sendErrors }))),
+  )
+
+  // R7 行为：真实源码里的模型选择函数在假 localStorage 上运行。
+  const selectionFnNames = [
+    'modelCapability',
+    'isImageModel',
+    'imageModelScore',
+    'pickImageModelKey',
+    'findSavedModelKey',
+    'isRestoredSavedSelection',
+    'pickDefaultModelKey',
+    'loadSavedSelection',
+    'saveSelection',
+  ]
+  const selectionFnSources = selectionFnNames.map(extractClientFunctionSource).filter(Boolean)
+  const selectionStorageKey = 'dsh-gemini-image.v030.selection'
+  const selectionStore = new Map()
+  const selectionWindow = {
+    localStorage: {
+      getItem(key) { return selectionStore.has(key) ? selectionStore.get(key) : null },
+      setItem(key, value) { selectionStore.set(key, String(value)) },
+      removeItem(key) { selectionStore.delete(key) },
+    },
+  }
+  let selectRuntime
+  let selectBuildError = ''
+  try {
+    const buildSelection = new Function(
+      'window',
+      'SIDE_STORAGE_KEY',
+      selectionFnSources.join('\n') +
+        '\nreturn { ' +
+        selectionFnNames.map((name) => name + ": typeof " + name + " === 'function' ? " + name + ' : undefined').join(', ') +
+        ' }',
+    )
+    selectRuntime = buildSelection(selectionWindow, selectionStorageKey)
+  } catch (error) {
+    selectRuntime = null
+    selectBuildError = error instanceof Error ? error.message : String(error)
+  }
+  const selectionCall = (thunk) => {
+    if (!selectRuntime) return { value: undefined, error: selectBuildError || 'selection functions unavailable' }
+    try {
+      return { value: thunk(), error: '' }
+    } catch (error) {
+      return { value: undefined, error: error instanceof Error ? error.message : String(error) }
+    }
+  }
+  const modelItem = (provider, id, name) => ({ key: provider + '::' + id, provider, providerName: provider, model: { id, name } })
+  const selectModels = [
+    modelItem('textlab', 'writer', 'Writer'),
+    modelItem('nokey', 'banana-pro', 'Banana Pro'),
+    modelItem('ready', 'image-fast', 'Image Fast'),
+    modelItem('unlisted', 'mystery', 'Mystery'),
+  ]
+  const selectCaps = {
+    textlab: { imageCapable: false, hasKey: true, models: ['writer'] },
+    nokey: { imageCapable: true, hasKey: false, models: ['banana-pro'] },
+    ready: { imageCapable: true, hasKey: true, models: ['image-fast'] },
+  }
+
+  const savedAnnotated = selectionCall(() => {
+    selectRuntime.saveSelection({ provider: 'textlab', model: 'writer', effort: 'high' })
+    const saved = selectRuntime.loadSavedSelection()
+    const key = selectRuntime.pickDefaultModelKey(selectModels, { provider: 'ready', model: 'image-fast' }, selectCaps)
+    return {
+      saved,
+      key,
+      isImage: selectRuntime.isImageModel(selectCaps, 'textlab'),
+      located: selectRuntime.findSavedModelKey(selectModels, saved),
+      restored: selectRuntime.isRestoredSavedSelection(selectModels, saved, key),
+    }
+  })
+  ok(
+    'R7：已保存的「非生图」模型优先于 imageCapable+hasKey 推荐（不传 saved 实参也生效）',
+    savedAnnotated.error === '' &&
+      savedAnnotated.value.isImage === false &&
+      savedAnnotated.value.key === 'textlab::writer' &&
+      savedAnnotated.value.located === 'textlab::writer' &&
+      savedAnnotated.value.restored === true &&
+      savedAnnotated.value.saved.provider === 'textlab' &&
+      savedAnnotated.value.saved.model === 'writer' &&
+      savedAnnotated.value.saved.effort === 'high',
+    savedAnnotated.error || JSON.stringify(savedAnnotated.value),
+  )
+
+  const savedWithoutCap = selectionCall(() => {
+    selectRuntime.saveSelection({ provider: 'unlisted', model: 'mystery', effort: '' })
+    const saved = selectRuntime.loadSavedSelection()
+    const key = selectRuntime.pickDefaultModelKey(selectModels, null, selectCaps)
+    return {
+      key,
+      cap: selectRuntime.modelCapability(selectCaps, 'unlisted'),
+      isImage: selectRuntime.isImageModel(selectCaps, 'unlisted'),
+      restored: selectRuntime.isRestoredSavedSelection(selectModels, saved, key),
+    }
+  })
+  ok(
+    'R7：已保存模型所属 provider 无 capability 信息（cap 缺失）时仍优先恢复',
+    savedWithoutCap.error === '' &&
+      savedWithoutCap.value.cap === undefined &&
+      savedWithoutCap.value.isImage === false &&
+      savedWithoutCap.value.key === 'unlisted::mystery' &&
+      savedWithoutCap.value.restored === true,
+    savedWithoutCap.error || JSON.stringify(savedWithoutCap.value),
+  )
+
+  const savedNoKey = selectionCall(() => {
+    selectRuntime.saveSelection({ provider: 'nokey', model: 'banana-pro', effort: '' })
+    const saved = selectRuntime.loadSavedSelection()
+    const key = selectRuntime.pickDefaultModelKey(selectModels, { provider: 'ready', model: 'image-fast' }, selectCaps)
+    return {
+      key,
+      cap: selectRuntime.modelCapability(selectCaps, 'nokey'),
+      restored: selectRuntime.isRestoredSavedSelection(selectModels, saved, key),
+    }
+  })
+  ok(
+    'R7：已保存的「可生图（缺凭据）」模型（hasKey=false）优先恢复',
+    savedNoKey.error === '' &&
+      savedNoKey.value.cap.imageCapable === true &&
+      savedNoKey.value.cap.hasKey === false &&
+      savedNoKey.value.key === 'nokey::banana-pro' &&
+      savedNoKey.value.restored === true,
+    savedNoKey.error || JSON.stringify(savedNoKey.value),
+  )
+
+  const defaultRecommendations = selectionCall(() => {
+    selectionStore.clear()
+    const withKey = selectRuntime.pickImageModelKey(selectModels, selectCaps)
+    const pickWithKey = selectRuntime.pickDefaultModelKey(selectModels, { provider: 'textlab', model: 'writer' }, selectCaps)
+    const capsNoKey = { textlab: selectCaps.textlab, nokey: selectCaps.nokey }
+    const fallbackImageCapable = selectRuntime.pickDefaultModelKey(selectModels, { provider: 'textlab', model: 'writer' }, capsNoKey)
+    const capsNonImageOnly = { textlab: selectCaps.textlab }
+    const currentInList = selectRuntime.pickDefaultModelKey(selectModels, { provider: 'unlisted', model: 'mystery' }, capsNonImageOnly)
+    const currentMissing = selectRuntime.pickDefaultModelKey(selectModels, { provider: 'gone', model: 'nothing' }, capsNonImageOnly)
+    return {
+      withKey,
+      pickWithKey,
+      fallbackImageCapable,
+      currentInList,
+      currentMissing,
+      restoredAuto: selectRuntime.isRestoredSavedSelection(selectModels, null, pickWithKey),
+    }
+  })
+  ok(
+    'R7：无 saved 的默认推荐仍为 可生图+有凭据 → 仅可生图 → 当前会话模型/首项（只是默认值）',
+    defaultRecommendations.error === '' &&
+      defaultRecommendations.value.withKey === 'ready::image-fast' &&
+      defaultRecommendations.value.pickWithKey === 'ready::image-fast' &&
+      defaultRecommendations.value.fallbackImageCapable === 'nokey::banana-pro' &&
+      defaultRecommendations.value.currentInList === 'unlisted::mystery' &&
+      defaultRecommendations.value.currentMissing === 'textlab::writer' &&
+      defaultRecommendations.value.restoredAuto === false,
+    defaultRecommendations.error || JSON.stringify(defaultRecommendations.value),
+  )
+
+  const staleSaved = selectionCall(() => {
+    selectRuntime.saveSelection({ provider: 'textlab', model: 'deleted-model', effort: '' })
+    const saved = selectRuntime.loadSavedSelection()
+    const key = selectRuntime.pickDefaultModelKey(selectModels, null, selectCaps)
+    return {
+      key,
+      located: selectRuntime.findSavedModelKey(selectModels, saved),
+      restored: selectRuntime.isRestoredSavedSelection(selectModels, saved, key),
+    }
+  })
+  ok(
+    'R7：saved 已不在目录时不强行恢复，仍走默认推荐',
+    staleSaved.error === '' && staleSaved.value.key === 'ready::image-fast' && staleSaved.value.located === '' && staleSaved.value.restored === false,
+    staleSaved.error || JSON.stringify(staleSaved.value),
+  )
+
+  const onSelectStart = clientText.indexOf('const onSelectModel = (event) => {')
+  const onSelectOpen = onSelectStart < 0 ? -1 : clientText.indexOf('{', onSelectStart)
+  const onSelectBlock = extractClientBraceBlock(clientText, onSelectOpen)
+  const onSelectSource = onSelectBlock ? '(event) => ' + onSelectBlock : ''
+  const manualSelection = selectionCall(() => {
+    selectionStore.clear()
+    const autoSelectedRef = { current: true }
+    const selectedKeyRef = { current: '' }
+    const selectedUpdates = []
+    const handler = new Function(
+      'env',
+      'const { autoSelectedRef, selectedKeyRef, setSelectedKey, options, effort, saveSelection } = env; return (' + onSelectSource + ')',
+    )({
+      autoSelectedRef,
+      selectedKeyRef,
+      setSelectedKey: (value) => { selectedUpdates.push(value) },
+      options: selectModels,
+      effort: 'high',
+      saveSelection: selectRuntime.saveSelection,
+    })
+    const choices = []
+    for (const key of ['textlab::writer', 'unlisted::mystery']) {
+      autoSelectedRef.current = true
+      selectedKeyRef.current = ''
+      selectedUpdates.length = 0
+      handler({ target: { value: key } })
+      const saved = selectRuntime.loadSavedSelection()
+      // “刷新”：丢掉当前选择状态，仅凭 localStorage 的 saved 重新选择。
+      const restoredKey = selectRuntime.pickDefaultModelKey(selectModels, { provider: 'ready', model: 'image-fast' }, selectCaps)
+      choices.push({
+        key,
+        auto: autoSelectedRef.current,
+        selectedRef: selectedKeyRef.current,
+        updates: selectedUpdates.slice(),
+        saved,
+        restoredKey,
+        restored: selectRuntime.isRestoredSavedSelection(selectModels, saved, restoredKey),
+      })
+    }
+    return choices
+  })
+  const manualSelectionOk =
+    manualSelection.error === '' &&
+    Array.isArray(manualSelection.value) &&
+    manualSelection.value.length === 2 &&
+    manualSelection.value.every(
+      (item) =>
+        item.auto === false &&
+        item.selectedRef === item.key &&
+        isDeepStrictEqual(item.updates, [item.key]) &&
+        item.restoredKey === item.key &&
+        item.restored === true &&
+        item.saved.effort === 'high' &&
+        item.key === item.saved.provider + '::' + item.saved.model,
+    )
+  ok(
+    'R7：手动 onSelectModel 选择任意模型（含非生图/cap 缺失）保持选择并落盘，刷新后恢复',
+    manualSelectionOk,
+    manualSelection.error || JSON.stringify(manualSelection.value),
+  )
+
+  const attachStart = clientText.indexOf('const attach = () => {')
+  const attachUpdateStart = attachStart < 0 ? -1 : clientText.indexOf('setSelectedKey((previous) => {', attachStart)
+  const attachCall = attachUpdateStart < 0 ? -1 : clientText.indexOf('apply()', attachUpdateStart)
+  const attachUpdate = attachCall > attachUpdateStart ? clientText.slice(attachUpdateStart, attachCall) : ''
+  const autoEffectStart = clientText.indexOf('capabilitiesRef.current = capabilities')
+  const autoEffectEnd = autoEffectStart < 0 ? -1 : clientText.indexOf('}, [capabilities, configLoaded, options])', autoEffectStart)
+  const autoEffect = autoEffectEnd > autoEffectStart ? clientText.slice(autoEffectStart, autoEffectEnd) : ''
+  const wiringOk =
+    attachUpdate !== '' &&
+    attachUpdate.includes('const saved = loadSavedSelection()') &&
+    attachUpdate.includes('pickDefaultModelKey(list, snapshot && snapshot.current, capabilitiesRef.current, saved)') &&
+    attachUpdate.includes('autoSelectedRef.current = !isRestoredSavedSelection(list, saved, key)') &&
+    !attachUpdate.includes('autoSelectedRef.current = true') &&
+    autoEffect.includes('if (!configLoaded || !autoSelectedRef.current) return') &&
+    autoEffect.includes('pickImageModelKey(options, capabilities)')
+  ok(
+    'R7：首次 attach/apply 恢复 saved 时不置自动切换标志；能力加载 effect 仍受该标志保护',
+    wiringOk,
+    attachUpdate === '' || autoEffect === '' ? '未找到 attach/自动推荐代码段' : '',
   )
 }
 

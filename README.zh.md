@@ -45,7 +45,7 @@ dsh plugin --profile web add ./dsh-gemini-image-0.3.1.tgz
 
 输入区 dock 的 **生图** pill 打开一个右侧栏标签页（tab 类型 `dsh-gemini-image`）。标签页是一个独立的小会话，专注生图；**不会往主对话插任何内容**。`sidebarRight` / `sidebarRightTabs` 服务不存在时，pill 与 tab 静默跳过，插件其余功能照常。
 
-- **模型**：来自当前会话的 DSH 模型目录（`modelDirectories.directoryFor(sessionId)`），模型声明了推理等级时一并列出；小会话自己保存选择状态（浏览器 localStorage，不改当前会话模型，刷新后恢复）。模型目录没有输出模态字段，宿主 `/generate-config` 按 provider 给出 `imageCapable`（`api === 'google-generative-ai'` 且声明了 `apiKeyEnv`）与 `hasKey`（凭据可解析），只返回 `id` / `displayName` / `models` 与这两个布尔值，不含端点或密钥；下拉据此标注「可生图 / 可生图（缺凭据）/ 非生图」并默认优先选中可生图且已有凭据的模型（id/name 含 image、nano-banana、banana、imagen 的靠前）。手选非生图模型时发送前本地提示（`sideNoImageModel`）；宿主仍只允许 `api` 为 `google-generative-ai` 的 provider（自定义 `baseURL` 可用），否则返回 `400 unsupported_provider`。
+- **模型**：来自当前会话的 DSH 模型目录（`modelDirectories.directoryFor(sessionId)`），模型声明了推理等级时一并列出；小会话自己保存选择状态（浏览器 localStorage，不改当前会话模型，刷新后恢复）。模型目录没有输出模态字段，宿主 `/generate-config` 按 provider 给出 `imageCapable`（`api === 'google-generative-ai'` 且声明了 `apiKeyEnv`）与 `hasKey`（凭据可解析），只返回 `id` / `displayName` / `models` 与这两个布尔值，不含端点或密钥；下拉仍标注「可生图 / 可生图（缺凭据）/ 非生图」，但只是 provider 级提示，不是模型真实能力的证明。已保存的选择（localStorage）无条件优先并恢复——即使它被标非生图、缺 capability 或缺凭据，用户手选后刷新也不会自动切回其它模型；仅当没有已保存选择时，默认推荐才按「可生图且有凭据 → 可生图 → 当前会话模型 → 目录首项」选取（生图候选 id/name 含 image、nano-banana、banana、imagen 的靠前）。客户端发送不再按 `imageCapable` / `hasKey` 预检拦截：可在目录中手选任意模型并点击生成（包括「非生图」、capability 缺失、`hasKey=false`），真实 `POST /generations` 由服务端和上游返回结果或错误；发送按钮仍只在空提示或未选目标时禁用，其余生成校验照旧。服务端未改，仍只接受 `api` 为 `google-generative-ai` 的 provider（自定义 `baseURL` 可用），其它协议的真实请求返回 `400 unsupported_provider`，缺凭据返回 `missing_credential`；因此「放开」只表示允许尝试，不保证其它标注模型能出图。（工作树后续改动，尚未发布，不包含在 npm 0.3.1 中。）
 - **图片数量/大小**：客户端不设人为张数或字节上限（见 `docs/PLAN-0.3.0.md` §2/§3.2）；只保留服务端 `POST /generations` 的 **64MB 请求体硬上限**（协议边界，超出返回 `413 body_too_large`）。base64 会让图片膨胀约 4/3，请据此估算批量大小。
 - **结果图复用**：每张生成结果下都有「用作输入」按钮，点击后加入下一轮输入（同一结果图重复点击只加入一次）；发送时客户端经 `GET /result-image` 读回字节并内联发送。
 - **错误显示**：界面按错误码显示本地化文案（中/英），服务端 `error` 文本仅作为悬停 `title` 的诊断信息。
@@ -98,7 +98,8 @@ dsh plugin --profile web add ./dsh-gemini-image-0.3.1.tgz
 - **生图小会话跨轮无状态**：每次发送只带本轮图片与指令；更早的轮次留作展示，不重放（Gemini 生图模型要求历史里的 `thoughtSignature` 原样保留，记录不存）。
 - **会话图片全历史依赖会话日志**：读 `session.v4.jsonl.zstd` / `session.jsonl.zstd`（分帧 zstd）；日志缺失、格式不同或解压失败时，候选面板只包含当前聊天窗口里能拿到的图片。
 - **预览降级**：缺少 `uiConversation.imageUrl` 或图片预览加载失败时，候选与已选 chip 用通用文字「图片」/「Image」占位（仍可勾选/移除），不显示文件名。
-- **没有输出模态筛选**：模型目录不标注哪些模型能出图；宿主只允许 `google-generative-ai` provider，其他模型发送时失败。
+- **没有输出模态筛选**：模型目录不标注哪些模型能真正出图；下拉的「可生图 / 可生图（缺凭据）/ 非生图」只是 provider 级提示，不是模型真实能力证明。客户端不按这些标注拦截，可尝试目录内任意模型（工作树后续改动，尚未发布）；服务端仍只接受 `google-generative-ai` 协议，其它协议 provider 的真实请求返回 `400 unsupported_provider`，缺凭据返回 `missing_credential`。放开的是客户端尝试，非 Gemini 协议仍不支持，也不代表其它标注模型一定能出图。
+- **本地扩展：`gemini-desktop` 动态中继分支**：`buildGenerateConfig` 与 `runGeneration` 额外兼容通过 `ctx.llm.registerAdapter` 注册的 `gemini-desktop`（无需 `apiKeyEnv`），经 `ctx.llm.stream()` 转发提示词与参考图（`{ type: 'image', mimeType, data }`），并如实保存返回的文本记录（`images: []`），不再报 `400 unknown_provider`。
 - **记录保留**：每会话最多 50 条（超出丢最旧），指令/文本截断到 4000 字符；删除记录不会删掉工作区里的图片。
 - **记录写入为单进程**：同一会话的生成在进程内串行；两个进程同时写会以后写者为准。
 - **诊断**：设 `DSH_GEMINI_IMAGE_DEBUG=1`（或在 `index.js` 同级放一个 `.debug` 文件）后日志写入 `~/.dsh/logs/dsh-gemini-image.log`；2 MB 轮转且只保留上一份 `.1`（轮转失败静默跳过），URL 里的 `key` / `token` / `api_key` 参数会脱敏。

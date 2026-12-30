@@ -138,8 +138,6 @@
   "sideImageCapable": "image-capable",
   "sideImageNoKey": "image-capable (no key)",
   "sideNotImageCapable": "not image-capable",
-  "sideNoImageModel": "The selected model cannot generate images; choose an image-capable model",
-  "sideNoCredential": "No API credential is available for this model",
   "sideUseAsInput": "Use as input",
   "sideErrUnknownProvider": "Unknown model provider",
   "sideErrUnsupportedProvider": "This provider cannot generate images (not google-generative-ai)",

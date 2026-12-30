@@ -1,8 +1,8 @@
 {
   "name": "dsh-gemini-image",
-  "version": "0.3.1",
-  "description": "把 Gemini、Vertex AI、OpenAI、Anthropic 响应里的 inline 图片落成工作区文件，并在右侧栏提供生图小会话（复用 DSH 模型目录与凭据、选图、多轮改图）。",
-  "description.en": "Saves inline images from Gemini, Vertex AI, OpenAI and Anthropic responses as workspace files, and adds a right-sidebar image-composer session (DSH model directory and credentials, image picker, multi-turn edits).",
+  "version": "0.4.0",
+  "description": "让模型生成与回传的图片在聊天中直接显示，并提供右侧栏生图小会话：自动落盘多协议（Gemini/Vertex/OpenAI/Anthropic）内联图，也识别动态 provider 返回的工作区图片引用，支持选图与多轮改图。",
+  "description.en": "Displays generated and returned images inline in chat with a right-sidebar image composer: saves inline images across Gemini, Vertex AI, OpenAI, and Anthropic, indexes workspace Markdown image refs from dynamic providers, and supports image picking and multi-turn edits.",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -46,15 +46,15 @@
   "author": "dsh-gemini-image authors",
   "engines": {
     "node": "^22.19.0 || >=24.0.0",
-    "dsh": "^0.3.0-0"
+    "dsh": ">=0.3.0-0 <0.5.0"
   },
   "peerDependencies": {
-    "@deepseek-ai/dsh": "^0.3.0-0"
+    "@deepseek-ai/dsh": ">=0.3.0-0 <0.5.0"
   },
   "dsh": {
     "id": "dsh-gemini-image",
     "name": "图片直显",
-    "version": "0.3.1",
+    "version": "0.4.0",
     "permissions": "无额外权限；读写会话工作区图片文件与 $DSH_HOME/plugin-data/dsh-gemini-image 下的生成记录；经插件路由复用 DSH 模型目录与凭据调用生图模型",
     "bundle": {
       "patch": "./cordis.patch.yml"
